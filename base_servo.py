@@ -1,4 +1,5 @@
 from gpiozero import Servo
+from gpiozero.pins.lgpio import LGPIOFactory
 from time import sleep
 
 # На Raspberry Pi 5 gpiozero сама выберет lgpio, если она установлена в системе.

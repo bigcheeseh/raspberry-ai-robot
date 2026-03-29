@@ -1,3 +1,5 @@
+from gpiozero import Servo
+from gpiozero.pins.lgpio import LGPIOFactory
 from base_servo import BaseServo
 
 class CameraTilt(BaseServo):
@@ -5,11 +7,11 @@ class CameraTilt(BaseServo):
         # По умолчанию пин 12 для вертикали (Tilt)
         super().__init__(pin, **kwargs)
 
-    def camera_up(self):
+    def camera_decrement(self):
         """Движение вверх (обычно это уменьшение значения в Servo)"""
         self.decrement()
 
-    def camera_down(self):
+    def camera_increment(self):
         """Движение вниз"""
         self.increment()
 
