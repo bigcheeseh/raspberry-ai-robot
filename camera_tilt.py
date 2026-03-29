@@ -1,5 +1,3 @@
-from gpiozero import Servo
-from gpiozero.pins.lgpio import LGPIOFactory
 from base_servo import BaseServo
 
 class CameraTilt(BaseServo):
