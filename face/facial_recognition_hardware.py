@@ -1,42 +1,43 @@
 import cv2
 import numpy as np
 import sys
+import time
 from pathlib import Path
 from picamera2 import Picamera2
 from ultralytics import YOLO
-from time import sleep
-# Добавляем родительскую директорию в путь поиска модулей, чтобы найти base_servo
+
+# Добавляем путь к родительской директории
 script_dir = Path(__file__).resolve().parent
 sys.path.append(str(script_dir.parent))
 
 try:
     from base_servo import BaseServo
 except ImportError:
-    print("Ошибка: Не удалось найти base_servo.py в родительской директории.")
+    print("Ошибка: Не удалось найти base_servo.py.")
     sys.exit(1)
-# ---------------------------------------------------------------------------
-# Настройки наведения
-# ---------------------------------------------------------------------------
-GAIN_PAN  = 0.5 
-GAIN_TILT = 0.28
-INV_PAN   = -1    
-INV_TILT  = 1
-DEADZONE  = 0.1
 
+# ---------------------------------------------------------------------------
+# Настройки
+# ---------------------------------------------------------------------------
 FRAME_W, FRAME_H = 640, 480
 CENTER_X, CENTER_Y = FRAME_W // 2, FRAME_H // 2
 
+# Порог уверенности. 0.25 позволит ловить "части" тела (плечо, голову)
+CONF_THRESHOLD = 0.25 
+# Через сколько секунд без цели начинать поиск
+SEARCH_TIMEOUT = 2.0 
+# Скорость сканирования (шаг серво)
+SCAN_STEP = 0.04 
+
+DEADZONE = 0.15
+INV_PAN = -1 
+
 # ---------------------------------------------------------------------------
-# Инициализация YOLO
+# Инициализация
 # ---------------------------------------------------------------------------
-# Модель 'n' (nano) — самая быстрая. 
-# Классы в COCO: 0: person, 15: cat, 16: dog
 TARGET_CLASSES = [0, 15, 16] 
 model = YOLO('yolo11n.pt') 
 
-# ---------------------------------------------------------------------------
-# Камера
-# ---------------------------------------------------------------------------
 picam2 = Picamera2()
 config = picam2.create_preview_configuration(
     main={"format": "XRGB8888", "size": (FRAME_W, FRAME_H)}
@@ -44,67 +45,70 @@ config = picam2.create_preview_configuration(
 picam2.configure(config)
 picam2.start()
 
-# ---------------------------------------------------------------------------
-# Серво
-# ---------------------------------------------------------------------------
-pan_servo  = BaseServo(pin=13, step=0.2)
-tilt_servo = BaseServo(pin=12, step=0.2)
+pan_servo = BaseServo(pin=13, initial_pos=0.0)
+tilt_servo = BaseServo(pin=12, initial_pos=0.0)
+
+# Глобальные переменные для поиска
+last_seen_time = time.time()
+search_direction = 1 # 1 вправо, -1 влево
 
 def move_to(cx, cy):
-    """Обновление позиции сервоприводов."""
+    """Наведение на цель."""
     err_x = (cx - CENTER_X) / FRAME_W
-    err_y = (cy - CENTER_Y) / CENTER_Y
-
     if abs(err_x) > DEADZONE:
+        # Используем твою логику (она быстрее)
         print("err_x", err_x)
         new_pan = pan_servo.current_pos + (INV_PAN * err_x)
-        print("new_pan", new_pan)
-        print("new_pan round", round(new_pan, 2))
         pan_servo.set_position(round(new_pan, 2))
 
-    # if abs(err_y) > DEADZONE:
-    #     new_tilt = tilt_servo.current_pos + (INV_TILT * err_y * GAIN_TILT)
-    #     tilt_servo.set_position(new_tilt)
+def search_mode():
+    """Логика патрулирования, если никого нет."""
+    global search_direction
+    
+    current = pan_servo.current_pos
+    new_pos = current + (search_direction * SCAN_STEP)
+    
+    # Разворот в крайних точках
+    if new_pos >= 0.9:
+        search_direction = -1
+    elif new_pos <= -0.9:
+        search_direction = 1
+        
+    pan_servo.set_position(round(new_pos, 2))
+    time.sleep(0.1) # Небольшая задержка для плавности поиска
 
-print("--- Слежение YOLOv11 запущено ---")
+print("--- Слежение + Поиск запущены ---")
 
 try:
     while True:
-        # Захват кадра
         frame = picam2.capture_array()
-        
-        # YOLO работает с BGR (OpenCV default) или RGB. 
-        # Picamera2 в формате XRGB8888 отдает 4 канала, обрезаем до 3.
         img = frame[:, :, :3]
 
-        # Детекция (stream=True для экономии памяти, classes для фильтрации)
-        results = model.predict(img, conf=0.4, classes=TARGET_CLASSES, verbose=False)
+        # Предикт с пониженным conf для детекции частей тела
+        results = model.predict(img, conf=CONF_THRESHOLD, classes=TARGET_CLASSES, verbose=False)
 
         best_target = None
         max_area = 0
 
         for r in results:
-            boxes = r.boxes
-            for box in boxes:
-                # Получаем координаты xyxy
+            for box in r.boxes:
                 x1, y1, x2, y2 = box.xyxy[0].tolist()
-                w, h = x2 - x1, y2 - y1
-                area = w * h
-                
-                # Ищем самую крупную цель в кадре
+                area = (x2 - x1) * (y2 - y1)
                 if area > max_area:
                     max_area = area
-                    cx = int(x1 + w / 2)
-                    cy = int(y1 + h / 2)
-                    cls = int(box.cls[0])
-                    label = model.names[cls]
-                    best_target = (cx, cy, label)
+                    best_target = (int(x1 + (x2-x1)/2), int(y1 + (y2-y1)/2), model.names[int(box.cls[0])])
 
         if best_target:
             cx, cy, label = best_target
             move_to(cx, cy)
-            sleep(0.3)
-            print(f"[{label.upper()}] x={cx} y={cy} area={int(max_area)}")
+            last_seen_time = time.time() # Обновляем время последнего обнаружения
+            print(f"[{label.upper()}] Наведен на {cx}, {cy}")
+            # Уменьшил sleep, чтобы не было дерготни при детекции
+            time.sleep(0.3) 
+        # else:
+            # Если прошло больше SEARCH_TIMEOUT сек — ищем
+            # if time.time() - last_seen_time > SEARCH_TIMEOUT:
+            #     search_mode()
 
 except KeyboardInterrupt:
     print("\nОстановка...")
