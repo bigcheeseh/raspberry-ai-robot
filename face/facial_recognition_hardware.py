@@ -1,136 +1,143 @@
-import face_recognition
 import cv2
+import mediapipe as mp
 import numpy as np
 from picamera2 import Picamera2
-import time
-import pickle
-from gpiozero import LED
+from base_servo import BaseServo
 
-# Load pre-trained face encodings
-print("[INFO] loading encodings...")
-with open("encodings.pickle", "rb") as f:
-    data = pickle.loads(f.read())
-known_face_encodings = data["encodings"]
-known_face_names = data["names"]
+# ---------------------------------------------------------------------------
+# Настройки наведения
+# ---------------------------------------------------------------------------
+GAIN_PAN  = 0.34   # FOV 62° / 180°
+GAIN_TILT = 0.27   # FOV 49° / 180°
+INV_PAN   = -1     # меняй на +1 если серво уезжает в противоположную сторону
+INV_TILT  = +1
+DEADZONE  = 0.04   # игнорировать микро-дрожание в центре
 
-# Initialize the camera
+FRAME_W, FRAME_H = 640, 480
+CENTER_X, CENTER_Y = FRAME_W // 2, FRAME_H // 2
+
+# ---------------------------------------------------------------------------
+# MediaPipe — детектор лиц (быстрый, работает на CPU)
+# ---------------------------------------------------------------------------
+mp_face = mp.solutions.face_detection
+face_detector = mp_face.FaceDetection(
+    model_selection=1,        # 0 = до 2м, 1 = до 5м
+    min_detection_confidence=0.5
+)
+
+# ---------------------------------------------------------------------------
+# OpenCV — детектор животных (кошки через Haar)
+# Запускаем реже чем face, так как медленнее
+# ---------------------------------------------------------------------------
+cat_cascade = cv2.CascadeClassifier(
+    cv2.data.haarcascades + "haarcascade_frontalcatface_extended.xml"
+)
+
+# ---------------------------------------------------------------------------
+# Камера
+# ---------------------------------------------------------------------------
 picam2 = Picamera2()
-picam2.configure(picam2.create_preview_configuration(main={"format": 'XRGB8888', "size": (1920, 1080)}))
+config = picam2.create_preview_configuration(
+    main={"format": "XRGB8888", "size": (FRAME_W, FRAME_H)}
+)
+picam2.configure(config)
 picam2.start()
 
-# Initialize GPIO
-output = LED(14)
+# ---------------------------------------------------------------------------
+# Серво
+# ---------------------------------------------------------------------------
+pan_servo  = BaseServo(pin=13, initial_pos=0.0, alpha=0.35)
+tilt_servo = BaseServo(pin=12, initial_pos=0.0, alpha=0.35)
 
-# Initialize our variables
-cv_scaler = 4 # this has to be a whole number
+# ---------------------------------------------------------------------------
+# Вспомогательные функции
+# ---------------------------------------------------------------------------
 
-face_locations = []
-face_encodings = []
-face_names = []
+def move_to(cx, cy):
+    """Повернуть камеру к точке (cx, cy) в пикселях."""
+    err_x = (cx - CENTER_X) / CENTER_X
+    err_y = (cy - CENTER_Y) / CENTER_Y
+
+    if abs(err_x) > DEADZONE:
+        pan_servo.set_position(pan_servo.current_pos + INV_PAN * err_x * GAIN_PAN)
+
+    if abs(err_y) > DEADZONE:
+        tilt_servo.set_position(tilt_servo.current_pos + INV_TILT * err_y * GAIN_TILT)
+
+
+def detect_faces(rgb_frame):
+    """
+    Возвращает список (cx, cy, area) для каждого найденного лица.
+    MediaPipe отдаёт нормализованные координаты → переводим в пиксели.
+    """
+    results = face_detector.process(rgb_frame)
+    faces = []
+    if results.detections:
+        for det in results.detections:
+            bb = det.location_data.relative_bounding_box
+            x = int(bb.xmin * FRAME_W)
+            y = int(bb.ymin * FRAME_H)
+            w = int(bb.width  * FRAME_W)
+            h = int(bb.height * FRAME_H)
+            faces.append((x + w // 2, y + h // 2, w * h))
+    return faces
+
+
+def detect_animals(gray_frame):
+    """
+    Возвращает список (cx, cy, area) для кошек/котов.
+    Haar медленнее — вызываем раз в несколько кадров.
+    """
+    animals = []
+    cats = cat_cascade.detectMultiScale(
+        gray_frame, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40)
+    )
+    for (x, y, w, h) in (cats if len(cats) > 0 else []):
+        animals.append((x + w // 2, y + h // 2, w * h))
+    return animals
+
+
+# ---------------------------------------------------------------------------
+# Главный цикл
+# ---------------------------------------------------------------------------
+ANIMAL_EVERY_N = 5   # проверять животных каждые N кадров (экономия CPU)
 frame_count = 0
-start_time = time.time()
-fps = 0
 
-# List of names that will trigger the GPIO pin
-authorized_names = ["serg"]  # Replace with names you wish to authorise THIS IS CASE-SENSITIVE
+print("--- Слежение запущено (MediaPipe + животные) ---")
+print("Ctrl+C для остановки")
 
-def process_frame(frame):
-    global face_locations, face_encodings, face_names
-    
-    # Resize the frame using cv_scaler to increase performance (less pixels processed, less time spent)
-    resized_frame = cv2.resize(frame, (0, 0), fx=(1/cv_scaler), fy=(1/cv_scaler))
-    
-    # Convert the image from BGR to RGB colour space, the facial recognition library uses RGB, OpenCV uses BGR
-    rgb_resized_frame = cv2.cvtColor(resized_frame, cv2.COLOR_BGR2RGB)
-    
-    # Find all the faces and face encodings in the current frame of video
-    face_locations = face_recognition.face_locations(rgb_resized_frame)
-    face_encodings = face_recognition.face_encodings(rgb_resized_frame, face_locations, model='large')
-    
-    face_names = []
-    authorized_face_detected = False
-    
-    for face_encoding in face_encodings:
-        # See if the face is a match for the known face(s)
-        matches = face_recognition.compare_faces(known_face_encodings, face_encoding)
-        name = "Unknown"
-        
-        # Use the known face with the smallest distance to the new face
-        face_distances = face_recognition.face_distance(known_face_encodings, face_encoding)
-        best_match_index = np.argmin(face_distances)
-        if matches[best_match_index]:
-            name = known_face_names[best_match_index]
-            # Check if the detected face is in our authorized list
-            if name in authorized_names:
-                authorized_face_detected = True
-        face_names.append(name)
-    
-    # Control the GPIO pin based on face detection
-    if authorized_face_detected:
-        output.on()  # Turn on Pin
-    else:
-        output.off()  # Turn off Pin
-    
-    return frame
+try:
+    while True:
+        frame = picam2.capture_array()
+        frame_count += 1
 
-def draw_results(frame):
-    # Display the results
-    for (top, right, bottom, left), name in zip(face_locations, face_names):
-        # Scale back up face locations since the frame we detected in was scaled
-        top *= cv_scaler
-        right *= cv_scaler
-        bottom *= cv_scaler
-        left *= cv_scaler
-        
-        # Draw a box around the face
-        cv2.rectangle(frame, (left, top), (right, bottom), (244, 42, 3), 3)
-        
-        # Draw a label with a name below the face
-        cv2.rectangle(frame, (left -3, top - 35), (right+3, top), (244, 42, 3), cv2.FILLED)
-        font = cv2.FONT_HERSHEY_DUPLEX
-        cv2.putText(frame, name, (left + 6, top - 6), font, 1.0, (255, 255, 255), 1)
-        
-        # Add an indicator if the person is authorized
-        if name in authorized_names:
-            cv2.putText(frame, "Authorized", (left + 6, bottom + 23), font, 0.6, (0, 255, 0), 1)
-    
-    return frame
+        # MediaPipe требует RGB
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
 
-def calculate_fps():
-    global frame_count, start_time, fps
-    frame_count += 1
-    elapsed_time = time.time() - start_time
-    if elapsed_time > 1:
-        fps = frame_count / elapsed_time
-        frame_count = 0
-        start_time = time.time()
-    return fps
+        # --- Приоритет 1: Лица (каждый кадр) ---
+        faces = detect_faces(rgb)
 
-while True:
-    # Capture a frame from camera
-    frame = picam2.capture_array()
-    
-    # Process the frame with the function
-    processed_frame = process_frame(frame)
-    
-    # Get the text and boxes to be drawn based on the processed frame
-    display_frame = draw_results(processed_frame)
-    
-    # Calculate and update FPS
-    current_fps = calculate_fps()
-    
-    # Attach FPS counter to the text and boxes
-    cv2.putText(display_frame, f"FPS: {current_fps:.1f}", (display_frame.shape[1] - 150, 30), 
-                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-    
-    # Display everything over the video feed.
-    cv2.imshow('Video', display_frame)
-    
-    # Break the loop and stop the script if 'q' is pressed
-    if cv2.waitKey(1) == ord("q"):
-        break
+        if faces:
+            # Ближайшее = самое большое по площади bbox
+            cx, cy, area = max(faces, key=lambda f: f[2])
+            move_to(cx, cy)
+            print(f"[FACE]   cx={cx:3d} cy={cy:3d} area={area}")
+            continue  # лицо найдено — животных не ищем в этом кадре
 
-# By breaking the loop we run this code here which closes everything
-cv2.destroyAllWindows()
-picam2.stop()
-output.off()  # Make sure to turn off the GPIO pin when exiting
+        # --- Приоритет 2: Животные (раз в ANIMAL_EVERY_N кадров) ---
+        if frame_count % ANIMAL_EVERY_N == 0:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
+            animals = detect_animals(gray)
+
+            if animals:
+                cx, cy, area = max(animals, key=lambda a: a[2])
+                move_to(cx, cy)
+                print(f"[ANIMAL] cx={cx:3d} cy={cy:3d} area={area}")
+
+except KeyboardInterrupt:
+    print("\nОстановка...")
+finally:
+    picam2.stop()
+    pan_servo.release()
+    tilt_servo.release()
+    face_detector.close()

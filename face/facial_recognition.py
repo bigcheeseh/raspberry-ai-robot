@@ -38,6 +38,7 @@ def process_frame(frame):
     
     # Find all the faces and face encodings in the current frame of video
     face_locations = face_recognition.face_locations(rgb_resized_frame)
+    print("face_locations", face_locations)
     face_encodings = face_recognition.face_encodings(rgb_resized_frame, face_locations, model='large')
     
     face_names = []
