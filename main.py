@@ -2,8 +2,8 @@ from camera_tilt import CameraTilt
 from time import sleep
 
 # Инициализация (Пин 32 на гребенке = GPIO 12)
-tilt = CameraTilt(pin=12, step=0.3)
-rotate = CameraTilt(pin=13, step=0.3)
+tilt = CameraTilt(pin=12, step=0.2)
+rotate = CameraTilt(pin=13, step=0.2)
 # cap = cv2.VideoCapture(0)
 
 print("--- Управление камерой (Headless режим) ---")

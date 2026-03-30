@@ -1,37 +1,38 @@
 import cv2
-import mediapipe as mp
 import numpy as np
+import sys
+from pathlib import Path
 from picamera2 import Picamera2
-from base_servo import BaseServo
+from ultralytics import YOLO
 
+# Добавляем родительскую директорию в путь поиска модулей, чтобы найти base_servo
+script_dir = Path(__file__).resolve().parent
+sys.path.append(str(script_dir.parent))
+
+try:
+    from base_servo import BaseServo
+except ImportError:
+    print("Ошибка: Не удалось найти base_servo.py в родительской директории.")
+    sys.exit(1)
 # ---------------------------------------------------------------------------
 # Настройки наведения
 # ---------------------------------------------------------------------------
-GAIN_PAN  = 0.34   # FOV 62° / 180°
-GAIN_TILT = 0.27   # FOV 49° / 180°
-INV_PAN   = -1     # меняй на +1 если серво уезжает в противоположную сторону
-INV_TILT  = +1
-DEADZONE  = 0.04   # игнорировать микро-дрожание в центре
+GAIN_PAN  = 0.35  
+GAIN_TILT = 0.28
+INV_PAN   = -1    
+INV_TILT  = 1
+DEADZONE  = 0.05  
 
 FRAME_W, FRAME_H = 640, 480
 CENTER_X, CENTER_Y = FRAME_W // 2, FRAME_H // 2
 
 # ---------------------------------------------------------------------------
-# MediaPipe — детектор лиц (быстрый, работает на CPU)
+# Инициализация YOLO
 # ---------------------------------------------------------------------------
-mp_face = mp.solutions.face_detection
-face_detector = mp_face.FaceDetection(
-    model_selection=1,        # 0 = до 2м, 1 = до 5м
-    min_detection_confidence=0.5
-)
-
-# ---------------------------------------------------------------------------
-# OpenCV — детектор животных (кошки через Haar)
-# Запускаем реже чем face, так как медленнее
-# ---------------------------------------------------------------------------
-cat_cascade = cv2.CascadeClassifier(
-    cv2.data.haarcascades + "haarcascade_frontalcatface_extended.xml"
-)
+# Модель 'n' (nano) — самая быстрая. 
+# Классы в COCO: 0: person, 15: cat, 16: dog
+TARGET_CLASSES = [0, 15, 16] 
+model = YOLO('yolo11n.pt') 
 
 # ---------------------------------------------------------------------------
 # Камера
@@ -46,93 +47,60 @@ picam2.start()
 # ---------------------------------------------------------------------------
 # Серво
 # ---------------------------------------------------------------------------
-pan_servo  = BaseServo(pin=13, initial_pos=0.0, alpha=0.35)
-tilt_servo = BaseServo(pin=12, initial_pos=0.0, alpha=0.35)
-
-# ---------------------------------------------------------------------------
-# Вспомогательные функции
-# ---------------------------------------------------------------------------
+pan_servo  = BaseServo(pin=13, step=0.2)
+tilt_servo = BaseServo(pin=12, step=0.2)
 
 def move_to(cx, cy):
-    """Повернуть камеру к точке (cx, cy) в пикселях."""
+    """Обновление позиции сервоприводов."""
     err_x = (cx - CENTER_X) / CENTER_X
     err_y = (cy - CENTER_Y) / CENTER_Y
 
     if abs(err_x) > DEADZONE:
-        pan_servo.set_position(pan_servo.current_pos + INV_PAN * err_x * GAIN_PAN)
+        new_pan = pan_servo.current_pos + (INV_PAN * err_x * GAIN_PAN)
+        pan_servo.set_position(new_pan)
 
     if abs(err_y) > DEADZONE:
-        tilt_servo.set_position(tilt_servo.current_pos + INV_TILT * err_y * GAIN_TILT)
+        new_tilt = tilt_servo.current_pos + (INV_TILT * err_y * GAIN_TILT)
+        tilt_servo.set_position(new_tilt)
 
-
-def detect_faces(rgb_frame):
-    """
-    Возвращает список (cx, cy, area) для каждого найденного лица.
-    MediaPipe отдаёт нормализованные координаты → переводим в пиксели.
-    """
-    results = face_detector.process(rgb_frame)
-    faces = []
-    if results.detections:
-        for det in results.detections:
-            bb = det.location_data.relative_bounding_box
-            x = int(bb.xmin * FRAME_W)
-            y = int(bb.ymin * FRAME_H)
-            w = int(bb.width  * FRAME_W)
-            h = int(bb.height * FRAME_H)
-            faces.append((x + w // 2, y + h // 2, w * h))
-    return faces
-
-
-def detect_animals(gray_frame):
-    """
-    Возвращает список (cx, cy, area) для кошек/котов.
-    Haar медленнее — вызываем раз в несколько кадров.
-    """
-    animals = []
-    cats = cat_cascade.detectMultiScale(
-        gray_frame, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40)
-    )
-    for (x, y, w, h) in (cats if len(cats) > 0 else []):
-        animals.append((x + w // 2, y + h // 2, w * h))
-    return animals
-
-
-# ---------------------------------------------------------------------------
-# Главный цикл
-# ---------------------------------------------------------------------------
-ANIMAL_EVERY_N = 5   # проверять животных каждые N кадров (экономия CPU)
-frame_count = 0
-
-print("--- Слежение запущено (MediaPipe + животные) ---")
-print("Ctrl+C для остановки")
+print("--- Слежение YOLOv11 запущено ---")
 
 try:
     while True:
+        # Захват кадра
         frame = picam2.capture_array()
-        frame_count += 1
+        
+        # YOLO работает с BGR (OpenCV default) или RGB. 
+        # Picamera2 в формате XRGB8888 отдает 4 канала, обрезаем до 3.
+        img = frame[:, :, :3]
 
-        # MediaPipe требует RGB
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGRA2RGB)
+        # Детекция (stream=True для экономии памяти, classes для фильтрации)
+        results = model.predict(img, conf=0.4, classes=TARGET_CLASSES, verbose=False)
 
-        # --- Приоритет 1: Лица (каждый кадр) ---
-        faces = detect_faces(rgb)
+        best_target = None
+        max_area = 0
 
-        if faces:
-            # Ближайшее = самое большое по площади bbox
-            cx, cy, area = max(faces, key=lambda f: f[2])
+        for r in results:
+            boxes = r.boxes
+            for box in boxes:
+                # Получаем координаты xyxy
+                x1, y1, x2, y2 = box.xyxy[0].tolist()
+                w, h = x2 - x1, y2 - y1
+                area = w * h
+                
+                # Ищем самую крупную цель в кадре
+                if area > max_area:
+                    max_area = area
+                    cx = int(x1 + w / 2)
+                    cy = int(y1 + h / 2)
+                    cls = int(box.cls[0])
+                    label = model.names[cls]
+                    best_target = (cx, cy, label)
+
+        if best_target:
+            cx, cy, label = best_target
             move_to(cx, cy)
-            print(f"[FACE]   cx={cx:3d} cy={cy:3d} area={area}")
-            continue  # лицо найдено — животных не ищем в этом кадре
-
-        # --- Приоритет 2: Животные (раз в ANIMAL_EVERY_N кадров) ---
-        if frame_count % ANIMAL_EVERY_N == 0:
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
-            animals = detect_animals(gray)
-
-            if animals:
-                cx, cy, area = max(animals, key=lambda a: a[2])
-                move_to(cx, cy)
-                print(f"[ANIMAL] cx={cx:3d} cy={cy:3d} area={area}")
+            print(f"[{label.upper()}] x={cx} y={cy} area={int(max_area)}")
 
 except KeyboardInterrupt:
     print("\nОстановка...")
@@ -140,4 +108,3 @@ finally:
     picam2.stop()
     pan_servo.release()
     tilt_servo.release()
-    face_detector.close()
