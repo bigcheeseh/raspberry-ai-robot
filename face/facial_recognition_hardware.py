@@ -23,15 +23,14 @@ FRAME_W, FRAME_H = 640, 480
 CENTER_X, CENTER_Y = FRAME_W // 2, FRAME_H // 2
 
 # Порог уверенности. 0.25 позволит ловить "части" тела (плечо, голову)
-CONF_THRESHOLD = 0.25 
+CONF_THRESHOLD = 0.3 
 # Через сколько секунд без цели начинать поиск
-SEARCH_TIMEOUT = 2.0 
+SEARCH_TIMEOUT = 5.0
 # Скорость сканирования (шаг серво)
 SCAN_STEP = 0.04 
 
-DEADZONE = 0.15
+DEADZONE = 0.1
 INV_PAN = -1 
-
 # ---------------------------------------------------------------------------
 # Инициализация
 # ---------------------------------------------------------------------------
@@ -45,12 +44,11 @@ config = picam2.create_preview_configuration(
 picam2.configure(config)
 picam2.start()
 
-pan_servo = BaseServo(pin=13, initial_pos=0.0)
-tilt_servo = BaseServo(pin=12, initial_pos=0.0)
-
+pan_servo = BaseServo(pin=13, initial_pos=0.0, step=0.12)
+tilt_servo = BaseServo(pin=12, initial_pos=0.0, step=0.12)
+search_direction = 1
 # Глобальные переменные для поиска
 last_seen_time = time.time()
-search_direction = 1 # 1 вправо, -1 влево
 
 def move_to(cx, cy):
     """Наведение на цель."""
@@ -58,26 +56,31 @@ def move_to(cx, cy):
     if abs(err_x) > DEADZONE:
         # Используем твою логику (она быстрее)
         print("err_x", err_x)
-        new_pan = pan_servo.current_pos + (INV_PAN * err_x)
-        pan_servo.set_position(round(new_pan, 2))
+        # new_pan = pan_servo.current_pos + (INV_PAN * err_x)
+        if(err_x < 0):
+            pan_servo.increment()
+        else:
+            pan_servo.decrement()
 
 def search_mode():
     """Логика патрулирования, если никого нет."""
     global search_direction
-    
+    global SEARCH_TIMEOUT
     current = pan_servo.current_pos
-    new_pos = current + (search_direction * SCAN_STEP)
+    if(current <= -0.98):
+        search_direction = -1
+        SEARCH_TIMEOUT += SEARCH_TIMEOUT
+    if(current >= 0.98):
+        search_direction = 1
     
     # Разворот в крайних точках
-    if new_pos >= 0.9:
-        search_direction = -1
-    elif new_pos <= -0.9:
-        search_direction = 1
-        
-    pan_servo.set_position(round(new_pos, 2))
-    time.sleep(0.1) # Небольшая задержка для плавности поиска
+    if(search_direction == -1):
+        pan_servo.increment()
+    else:
+        pan_servo.decrement()
 
-print("--- Слежение + Поиск запущены ---")
+    # time.sleep(0.5) # Небольшая задержка для плавности поиска
+    print("--- Слежение + Поиск запущены ---")
 
 try:
     while True:
@@ -98,17 +101,22 @@ try:
                     max_area = area
                     best_target = (int(x1 + (x2-x1)/2), int(y1 + (y2-y1)/2), model.names[int(box.cls[0])])
 
+        # if time.time() - last_seen_time > SEARCH_TIMEOUT:
+        #     search_mode()
+        
         if best_target:
             cx, cy, label = best_target
             move_to(cx, cy)
             last_seen_time = time.time() # Обновляем время последнего обнаружения
             print(f"[{label.upper()}] Наведен на {cx}, {cy}")
+            SEARCH_TIMEOUT = 5.0
             # Уменьшил sleep, чтобы не было дерготни при детекции
-            time.sleep(0.3) 
-        # else:
+            # time.sleep(0.5) 
+        else:
             # Если прошло больше SEARCH_TIMEOUT сек — ищем
-            # if time.time() - last_seen_time > SEARCH_TIMEOUT:
-            #     search_mode()
+            if time.time() - last_seen_time > SEARCH_TIMEOUT:
+                search_mode()
+        time.sleep(0.5)
 
 except KeyboardInterrupt:
     print("\nОстановка...")
