@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from picamera2 import Picamera2
 from ultralytics import YOLO
-
+from time import sleep
 # Добавляем родительскую директорию в путь поиска модулей, чтобы найти base_servo
 script_dir = Path(__file__).resolve().parent
 sys.path.append(str(script_dir.parent))
@@ -17,11 +17,11 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Настройки наведения
 # ---------------------------------------------------------------------------
-GAIN_PAN  = 0.35  
+GAIN_PAN  = 0.5 
 GAIN_TILT = 0.28
 INV_PAN   = -1    
 INV_TILT  = 1
-DEADZONE  = 0.05  
+DEADZONE  = 0.1
 
 FRAME_W, FRAME_H = 640, 480
 CENTER_X, CENTER_Y = FRAME_W // 2, FRAME_H // 2
@@ -52,16 +52,19 @@ tilt_servo = BaseServo(pin=12, step=0.2)
 
 def move_to(cx, cy):
     """Обновление позиции сервоприводов."""
-    err_x = (cx - CENTER_X) / CENTER_X
+    err_x = (cx - CENTER_X) / FRAME_W
     err_y = (cy - CENTER_Y) / CENTER_Y
 
     if abs(err_x) > DEADZONE:
-        new_pan = pan_servo.current_pos + (INV_PAN * err_x * GAIN_PAN)
-        pan_servo.set_position(new_pan)
+        print("err_x", err_x)
+        new_pan = pan_servo.current_pos + (INV_PAN * err_x)
+        print("new_pan", new_pan)
+        print("new_pan round", round(new_pan, 2))
+        pan_servo.set_position(round(new_pan, 2))
 
-    if abs(err_y) > DEADZONE:
-        new_tilt = tilt_servo.current_pos + (INV_TILT * err_y * GAIN_TILT)
-        tilt_servo.set_position(new_tilt)
+    # if abs(err_y) > DEADZONE:
+    #     new_tilt = tilt_servo.current_pos + (INV_TILT * err_y * GAIN_TILT)
+    #     tilt_servo.set_position(new_tilt)
 
 print("--- Слежение YOLOv11 запущено ---")
 
@@ -100,6 +103,7 @@ try:
         if best_target:
             cx, cy, label = best_target
             move_to(cx, cy)
+            sleep(0.3)
             print(f"[{label.upper()}] x={cx} y={cy} area={int(max_area)}")
 
 except KeyboardInterrupt:
