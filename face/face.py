@@ -6,7 +6,7 @@ import time
 import os
 import threading
 
-class FaceOLED:
+class Face:
     def __init__(self, port=0, device=0, bus_speed=8000000, dc=25, rst=27):
         """Initialize OLED with a background animation thread."""
         try:

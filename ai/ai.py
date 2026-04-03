@@ -2,7 +2,7 @@ import asyncio
 import os
 from google import genai
 from ai.tools import RobotHardwareTools
-from face.face import FaseOLED
+from face.face import Face
 from langchain_core.tools import tool
 
 # 1. Tool Definitions (Hardware access)
@@ -25,7 +25,7 @@ def get_visual_context():
 # 2. Agent Orchestration using Gemini Multimodal Live API
 async def main():
     # Setup hardware
-    oled = FaseOLED()
+    oled = Face()
     oled.load_animation("idle", "./display/animation_frames/idle")
     oled.load_animation("speaking", "./display/animation_frames/speaking")
     

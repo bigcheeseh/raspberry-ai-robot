@@ -5,10 +5,10 @@ import wave
 import threading
 from pathlib import Path
 from picamera2 import Picamera2
-from face.face import FaseOLED
+from face.face import Face
 
 class RobotHardwareTools:
-    def __init__(self, oled_instance: FaseOLED):
+    def __init__(self, oled_instance: Face):
         self.oled = oled_instance
         self.picam2 = Picamera2()
         config = self.picam2.create_preview_configuration(main={"format": "XRGB8888", "size": (640, 480)})
