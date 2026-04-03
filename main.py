@@ -1,10 +1,10 @@
-from camera_tilt import CameraTilt
-from display.face_oled import FaceOLED
+from joint.joint import Joint
+from face.face import FaceOLED
 from pathlib import Path
 
 # Инициализация (Пин 32 на гребенке = GPIO 12)
-tilt = CameraTilt(pin=12, step=0.2)
-rotate = CameraTilt(pin=13, step=0.2)
+tilt = Joint(pin=12, step=0.2)
+rotate = Joint(pin=13, step=0.2)
 # cap = cv2.VideoCapture(0)
 
 print("--- Управление камерой (Headless режим) ---")
@@ -26,13 +26,13 @@ try:
         cmd = input("Команда: ").lower()
         print("run servo")
         if cmd == "w":
-            tilt.camera_decrement()
+            tilt.decrement()
         elif cmd == "s":
-            tilt.camera_increment()
+            tilt.increment()
         elif cmd == "a":
-            rotate.camera_decrement()
+            rotate.decrement()
         elif cmd == "d":
-            rotate.camera_increment()
+            rotate.increment()
         elif cmd == "idle":
             oled.set_animation("idle")
         elif cmd == "speak":

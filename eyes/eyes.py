@@ -9,7 +9,7 @@ script_dir = Path(__file__).resolve().parent
 sys.path.append(str(script_dir.parent))
 
 try:
-    from base_servo import BaseServo
+    from joint.joint import Joint
 except ImportError:
     print("Ошибка: Не удалось найти base_servo.py.")
     sys.exit(1)
@@ -45,8 +45,8 @@ config = picam2.create_preview_configuration(
 picam2.configure(config)
 picam2.start()
 
-pan_servo = BaseServo(pin=13, initial_pos=0.0, step=0.15)
-tilt_servo = BaseServo(pin=12, initial_pos=0.0, step=0.15)
+pan_servo = Joint(pin=13, initial_pos=0.0, step=0.15)
+tilt_servo = Joint(pin=12, initial_pos=0.0, step=0.15)
 search_direction = 1
 # Глобальные переменные для поиска
 last_seen_time = time.time()

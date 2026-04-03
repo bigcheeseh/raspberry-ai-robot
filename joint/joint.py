@@ -2,16 +2,16 @@ from gpiozero import Servo
 from gpiozero.pins.lgpio import LGPIOFactory
 import threading
 
-class BaseServo:
+class Joint:
     _factory = None
 
     def __init__(self, pin, min_p=0.0005, max_p=0.0025, initial_pos=0.0, step=0.2, timeout=0.5):
-        if BaseServo._factory is None:
-            BaseServo._factory = LGPIOFactory()
+        if Joint._factory is None:
+            Joint._factory = LGPIOFactory()
 
         self.servo = Servo(
             pin,
-            pin_factory=BaseServo._factory,
+            pin_factory=Joint._factory,
             min_pulse_width=min_p,
             max_pulse_width=max_p
         )

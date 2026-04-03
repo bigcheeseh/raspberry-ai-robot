@@ -1,8 +1,8 @@
 import asyncio
 import os
 from google import genai
-from ai.robot_hardware_tools import RobotHardwareTools
-from display.face_oled import FaseOLED
+from ai.tools import RobotHardwareTools
+from face.face import FaseOLED
 from langchain_core.tools import tool
 
 # 1. Tool Definitions (Hardware access)

@@ -5,7 +5,7 @@ import wave
 import threading
 from pathlib import Path
 from picamera2 import Picamera2
-from display.face_oled import FaseOLED
+from face.face import FaseOLED
 
 class RobotHardwareTools:
     def __init__(self, oled_instance: FaseOLED):
