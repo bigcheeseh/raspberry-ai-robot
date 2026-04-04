@@ -27,8 +27,8 @@ class Eyes:
         self.CONF_FACE = 0.5
         self.SEARCH_TIMEOUT = 5.0
         self.SCAN_STEP = 0.04
-        self.DEADZONE = 0.2
-        self.FACE_DEADZONE = 0.2
+        self.DEADZONE = 0.1
+        self.FACE_DEADZONE = 0.1
         self.TARGET_CLASSES = [0, 15, 16]
 
         # Инициализация моделей
@@ -44,8 +44,8 @@ class Eyes:
         self.picam2.start()
 
         # Сервоприводы
-        self.pan_servo = Joint(pin=13, initial_pos=0.0, step=0.15)
-        self.tilt_servo = Joint(pin=12, initial_pos=0.0, step=0.15)
+        self.pan_servo = Joint(pin=13, initial_pos=0.0, step=0.05)
+        self.tilt_servo = Joint(pin=12, initial_pos=0.0, step=0.05)
         
         # Состояние
         self.search_direction = 1
@@ -115,11 +115,11 @@ class Eyes:
                     self._move_to(best_x_target, best_face_y)
                     self.last_seen_time = time.time()
                     self.SEARCH_TIMEOUT = 5.0
-                # else:
-                #     if time.time() - self.last_seen_time > self.SEARCH_TIMEOUT:
-                #         self._search_mode()
+                else:
+                    if time.time() - self.last_seen_time > self.SEARCH_TIMEOUT:
+                        self._search_mode()
+                time.sleep(0.4)
 
-                time.sleep(0.05) # Оптимальная задержка для слежения
 
         except Exception as e:
             print(f"[ERROR] Loop failed: {e}")

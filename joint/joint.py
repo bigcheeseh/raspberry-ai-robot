@@ -1,13 +1,13 @@
 from gpiozero import Servo
-from gpiozero.pins.lgpio import LGPIOFactory
+from gpiozero.pins.rpigpio import RPiGPIOFactory
 import threading
 
 class Joint:
     _factory = None
 
-    def __init__(self, pin, min_p=0.0005, max_p=0.0025, initial_pos=0.0, step=0.2, timeout=0.5):
+    def __init__(self, pin, min_p=0.0005, max_p=0.0025, initial_pos=0.0, step=0.2, timeout=0.2):
         if Joint._factory is None:
-            Joint._factory = LGPIOFactory()
+            Joint._factory = RPiGPIOFactory()
 
         self.servo = Servo(
             pin,

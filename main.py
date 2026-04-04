@@ -3,8 +3,8 @@ from face.face import Face
 from pathlib import Path
 
 # Инициализация (Пин 32 на гребенке = GPIO 12)
-tilt = Joint(pin=12, step=0.2)
-rotate = Joint(pin=13, step=0.2)
+tilt = Joint(pin=12, step=0.05)
+rotate = Joint(pin=13, step=0.05)
 # cap = cv2.VideoCapture(0)
 
 print("--- Управление камерой (Headless режим) ---")

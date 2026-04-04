@@ -83,7 +83,7 @@ async def main():
             "Use tools when appropriate."
         ),
         settings=GeminiLiveLLMService.Settings(
-            model="gemini-2.5-flash-preview-native-audio-dialog",
+            model="gemini-3.1-flash-live-preview",
             voice="Puck",
             temperature=0.7,
         ),
