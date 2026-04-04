@@ -4,22 +4,31 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # Pipecat core
-from pipecat.frames.frames import Frame, AudioRawFrame, ImageRawFrame
+from pipecat.frames.frames import (
+    Frame,
+    AudioRawFrame,
+    InputImageRawFrame,
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+)
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
-# from pipecat.processors.aggregators.llm_response import LLMContext
+from pipecat.processors.frame_processor import FrameProcessor, FrameDirection
 
 # Pipecat Google Service
 from pipecat.services.google.gemini_live import GeminiLiveLLMService
 
-# Твои кастомные модули
+# Pipecat function call params
+from pipecat.services.llm_service import FunctionCallParams
+
+# Custom modules
 from ai.tools import RobotHardwareTools
 from face.face import Face
 
 load_dotenv()
 
-# --- Инициализация железа (как было) ---
+# --- Hardware init ---
 oled = Face()
 BASE_DIR = Path(__file__).resolve().parent.parent
 oled.load_animation("idle", str(BASE_DIR / "face" / "animation_frames" / "idle"))
@@ -28,115 +37,104 @@ oled.set_animation("idle")
 
 hardware = RobotHardwareTools(oled)
 
-# --- Настройка инструментов для Pipecat ---
-# Pipecat автоматически регистрирует функции, если передать их в сервис
-async def change_emotion_tool(llm, emotion: str):
+# --- Tool functions (new FunctionCallParams style) ---
+
+async def change_emotion_tool(params: FunctionCallParams):
+    emotion = params.arguments.get("emotion", "idle")
     hardware.set_display_state(emotion)
-    return {"status": "success"}
+    await params.result_callback({"status": "success", "emotion": emotion})
 
-async def move_neck_tool(llm, direction: str):
-    hardware.move_neck(direction)
-    return {"status": "success"}
+async def move_neck_tool(params: FunctionCallParams):
+    direction = params.arguments.get("direction", "center")
+    result = hardware.move_neck(direction)
+    await params.result_callback({"status": "success", "result": result})
 
-async def get_visual_context_tool(llm):
-    # В Pipecat видео обычно идет отдельным потоком, 
-    # но можно оставить и как инструмент для "внимательного" взгляда
-    frame = hardware.get_camera_frame()
-    return {"image_data": frame}
+async def get_visual_context_tool(params: FunctionCallParams):
+    frame_b64 = hardware.get_camera_frame()
+    await params.result_callback({"image_data": frame_b64 or "no frame"})
+
+
+# --- Custom audio/display output processor ---
+
+class RobotAudioOutput(FrameProcessor):
+    """Handles audio output and face animation based on bot speaking state."""
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+
+        if isinstance(frame, BotStartedSpeakingFrame):
+            hardware.set_display_state("speaking")
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            hardware.set_display_state("idle")
+        elif isinstance(frame, AudioRawFrame):
+            hardware.play_audio_chunk(frame.audio)
+
+        # Always push the frame downstream
+        await self.push_frame(frame, direction)
+
 
 async def main():
-    # 1. Настройка контекста и системной инструкции
-    # context = LLMContext(messages=[
-    #     {
-    #         "role": "system",
-    #         "content": (
-    #             "You are a helpful robot with an OLED face and camera eyes. "
-    #             "Change face to 'speaking' when talking and 'idle' when not. "
-    #             "Use tools to move and see."
-    #         )
-    #     }
-    # ])
-
-    # 2. Инициализация сервиса Gemini Live
-    # Используем модель из твоего документа
+    # 1. Initialize Gemini Live service
     llm = GeminiLiveLLMService(
         api_key=os.getenv("GOOGLE_API_KEY"),
+        system_instruction=(
+            "You are a helpful robot with an OLED face and camera eyes. "
+            "You can change your facial expression, move your neck, and see through your camera. "
+            "Use tools when appropriate."
+        ),
         settings=GeminiLiveLLMService.Settings(
-            model="gemini-3.1-flash-live-preview", # или 2.5 если доступна
+            model="gemini-2.5-flash-preview-native-audio-dialog",
             voice="Puck",
             temperature=0.7,
-        )
+        ),
     )
 
-    # Регистрируем инструменты
+    # Register tool functions (new single-param style)
     llm.register_function("change_emotion", change_emotion_tool)
     llm.register_function("move_neck", move_neck_tool)
     llm.register_function("get_visual_context", get_visual_context_tool)
 
-    # 3. Настройка вывода аудио
-    # Т.к. у тебя кастомный hardware.play_audio_chunk, 
-    # мы создадим простой процессор для этого
-    from pipecat.processors.frame_processor import FrameProcessor
-
-    class RobotAudioOutput(FrameProcessor):
-        async def process_frame(self, frame: Frame, direction):
-            await super().process_frame(frame, direction)
-            if isinstance(frame, AudioRawFrame):
-                hardware.play_audio_chunk(frame.audio)
-            elif isinstance(frame, ImageRawFrame):
-                # Если модель что-то рисует или шлет (редко для Bidi)
-                pass
-
+    # 2. Audio + face animation output processor
     audio_output = RobotAudioOutput()
 
-    # 4. Сборка пайплайна
-    # В Pipecat данные текут: LLM -> AudioOutput
+    # 3. Build pipeline
     pipeline = Pipeline([
         llm,
-        audio_output
+        audio_output,
     ])
 
     task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
 
-    # 5. Цикл отправки видео (Input)
+    # 4. Video push loop — sends camera frames to the LLM
     async def video_push_loop():
         while True:
-            frame_b64 = hardware.get_camera_frame()
-            if frame_b64:
-                # В Pipecat мы пушим кадры в задачу
-                await task.queue_frame(ImageRawFrame(image=frame_b64, format="jpeg"))
-            await asyncio.sleep(0.5) # 2 FPS
+            try:
+                raw_bytes, size = hardware.get_camera_frame_raw()
+                if raw_bytes and size:
+                    await task.queue_frame(
+                        InputImageRawFrame(image=raw_bytes, size=size, format="jpeg")
+                    )
+            except Exception as e:
+                print(f"[WARN] Video push error: {e}")
+            await asyncio.sleep(0.5)  # ~2 FPS
 
-    # 6. Обработка анимаций лица через события пайплайна
-    @llm.event_handler("on_start_talking")
-    async def start_talking(llm):
-        hardware.set_display_state("speaking")
-
-    @llm.event_handler("on_stop_talking")
-    async def stop_talking(llm):
-        hardware.set_display_state("idle")
-
-    # Запуск
+    # 5. Run
     runner = PipelineRunner()
 
     try:
-        # Запускаем всё вместе
         await asyncio.gather(
             runner.run(task),
-            video_push_loop()
+            video_push_loop(),
         )
     except asyncio.CancelledError:
-        print("[INFO] Задача отменена.")
+        print("[INFO] Task cancelled.")
     except KeyboardInterrupt:
-        print("[INFO] Получен сигнал остановки (Ctrl+C).")
+        print("[INFO] Stop signal received (Ctrl+C).")
     finally:
-        # ПОРЯДОК ОТКЛЮЧЕНИЯ:
-        
-        print("[CLEANUP] Выключаю системы...")
-        
-        hardware.close() 
+        print("[CLEANUP] Shutting down systems...")
+        hardware.close()
+        print("[SUCCESS] Robot powered down.")
 
-        print("[SUCCESS] Робот полностью обесточен.")
 
 if __name__ == "__main__":
     try:

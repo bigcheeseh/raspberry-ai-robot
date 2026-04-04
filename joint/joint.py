@@ -19,11 +19,14 @@ class Joint:
         self.step = step
         self.timeout = timeout
         self.release_timer = None
+        self._closed = False
 
         self.servo.value = self.current_pos
         self._start_release_timer()
 
     def set_position(self, value):
+        if self._closed:
+            return
         self.current_pos = max(-1.0, min(1.0, value))
         self.servo.value = self.current_pos
         self._start_release_timer()
@@ -31,8 +34,15 @@ class Joint:
     def _start_release_timer(self):
         if self.release_timer:
             self.release_timer.cancel()
-        self.release_timer = threading.Timer(self.timeout, self.release)
+        self.release_timer = threading.Timer(self.timeout, self._detach)
         self.release_timer.start()
+
+    def _detach(self):
+        """Stop sending PWM signal (reduces jitter), but keep the pin allocated."""
+        try:
+            self.servo.detach()
+        except:
+            pass
 
     def increment(self):
         self.set_position(self.current_pos + self.step)
@@ -41,7 +51,16 @@ class Joint:
         self.set_position(self.current_pos - self.step)
 
     def release(self):
+        """Fully release: cancel timer, detach, and close the servo (frees GPIO pin)."""
+        self._closed = True
+        if self.release_timer:
+            self.release_timer.cancel()
+            self.release_timer = None
         try:
             self.servo.detach()
+        except:
+            pass
+        try:
+            self.servo.close()
         except:
             pass
