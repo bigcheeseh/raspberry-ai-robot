@@ -1,10 +1,14 @@
 import sys
 import time
+import cv2
+import base64
+import threading
+import numpy as np
 from pathlib import Path
 from picamera2 import Picamera2
 from ultralytics import YOLO
 
-# Добавляем путь к родительской директории
+# Пути для импорта Joint
 script_dir = Path(__file__).resolve().parent
 sys.path.append(str(script_dir.parent))
 
@@ -14,161 +18,157 @@ except ImportError:
     print("Ошибка: Не удалось найти base_servo.py.")
     sys.exit(1)
 
-# ---------------------------------------------------------------------------
-# Настройки
-# ---------------------------------------------------------------------------
-FRAME_W, FRAME_H = 640, 480
-CENTER_X, CENTER_Y = FRAME_W // 2, FRAME_H // 2
+class Eyes:
+    def __init__(self, frame_w=640, frame_h=480):
+        # Настройки из твоего кода
+        self.FRAME_W, self.FRAME_H = frame_w, frame_h
+        self.CENTER_X, self.CENTER_Y = self.FRAME_W // 2, self.FRAME_H // 2
+        self.CONF_THRESHOLD = 0.3
+        self.CONF_FACE = 0.5
+        self.SEARCH_TIMEOUT = 5.0
+        self.SCAN_STEP = 0.04
+        self.DEADZONE = 0.2
+        self.FACE_DEADZONE = 0.2
+        self.TARGET_CLASSES = [0, 15, 16]
 
-# Порог уверенности. 0.25 позволит ловить "части" тела (плечо, голову)
-CONF_THRESHOLD = 0.3 
-CONF_FACE = 0.5
-# Через сколько секунд без цели начинать поиск
-SEARCH_TIMEOUT = 5.0
-# Скорость сканирования (шаг серво)
-SCAN_STEP = 0.04 
+        # Инициализация моделей
+        self.model = YOLO('yolo11n.pt')
+        self.model_face = YOLO('yolov8n-face.pt')
 
-DEADZONE = 0.2
-FACE_DEADZONE = 0.2
-INV_PAN = -1 
-# ---------------------------------------------------------------------------
-# Инициализация
-# ---------------------------------------------------------------------------
-TARGET_CLASSES = [0, 15, 16] 
-model = YOLO('yolo11n.pt') 
-model_face = YOLO('yolov8n-face.pt')
+        # Камера
+        self.picam2 = Picamera2()
+        config = self.picam2.create_preview_configuration(
+            main={"format": "XRGB8888", "size": (self.FRAME_W, self.FRAME_H)}
+        )
+        self.picam2.configure(config)
+        self.picam2.start()
 
-picam2 = Picamera2()
-config = picam2.create_preview_configuration(
-    main={"format": "XRGB8888", "size": (FRAME_W, FRAME_H)}
-)
-picam2.configure(config)
-picam2.start()
-
-pan_servo = Joint(pin=13, initial_pos=0.0, step=0.15)
-tilt_servo = Joint(pin=12, initial_pos=0.0, step=0.15)
-search_direction = 1
-# Глобальные переменные для поиска
-last_seen_time = time.time()
-
-def move_to(cx, cy):
-    if cx == None:
-        return
-    
-    err_x = (cx - CENTER_X) / FRAME_W
-    if abs(err_x) > DEADZONE:
-        # Используем твою логику (она быстрее)
-        if(err_x < 0):
-            pan_servo.increment()
-        else:
-            pan_servo.decrement()
-            
-    if cy == None:
-        return
-    
-    err_y = (cy - CENTER_Y) / FRAME_H
-    if abs(err_y) > FACE_DEADZONE:
-        if(err_y < 0):
-            tilt_servo.increment()
-        else:
-            tilt_servo.decrement()
-
-
-def search_mode():
-    """Логика патрулирования, если никого нет."""
-    global SEARCH_TIMEOUT
-    tilt_servo_pos = tilt_servo.current_pos
-    if(tilt_servo_pos != 0):
-        tilt_servo.set_position(0)
-
-    global search_direction
-    pan_servo_pos = pan_servo.current_pos
-    if(pan_servo_pos <= -0.98):
-        search_direction = -1
-        # Плохая идея: таймаут будет расти бесконечно. Лучше += 1 или ограничить min()
-        SEARCH_TIMEOUT += SEARCH_TIMEOUT 
-    if(pan_servo_pos >= 0.98):
-        search_direction = 1
-    
-    # Разворот в крайних точках
-    if(search_direction == -1):
-        pan_servo.increment()
-    else:
-        pan_servo.decrement()
-
-    print("--- Поиск цели ---")
-
-try:
-    while True:
-        frame = picam2.capture_array()
-        img = frame[:, :, :3]
-
-        # Предикт лиц
-        face_results = model_face.predict(img, conf=CONF_FACE, verbose=False)
-        is_face_found = len(face_results[0].boxes) > 0
+        # Сервоприводы
+        self.pan_servo = Joint(pin=13, initial_pos=0.0, step=0.15)
+        self.tilt_servo = Joint(pin=12, initial_pos=0.0, step=0.15)
         
-        results = None
-        if is_face_found == False:
-            results = model.predict(img, conf=CONF_THRESHOLD, classes=TARGET_CLASSES, verbose=False)
-        else:
-            results = face_results
-            
-        best_x_target = None
-        best_face_y = None
-        label = ""
-        max_area = 0
+        # Состояние
+        self.search_direction = 1
+        self.last_seen_time = time.time()
+        self.current_frame = None
+        self.running = True
+        self.lock = threading.Lock()
 
-        # Поиск лучшей цели по площади (X координата)
-        for r in results:
-            for box in r.boxes:
-                x1, y1, x2, y2 = box.xyxy[0].tolist()
-                area = (x2 - x1) * (y2 - y1)
-                if area > max_area:
-                    max_area = area
-                    best_x_target = int(x1 + (x2-x1)/2)
-                    label = model.names[int(box.cls[0])] if not is_face_found else "Face"
+        # Запуск главного лупа в потоке
+        self.thread = threading.Thread(target=self._main_loop, daemon=True)
+        self.thread.start()
 
-        # Улучшенная наводка на глаза
-        if is_face_found:
-            for i, r in enumerate(face_results):
-                for j, box in enumerate(r.boxes):
-                    x1, y1, x2, y2 = box.xyxy[0].tolist()
-                    w, h = x2 - x1, y2 - y1
-                    area = w * h
-                    if area >= max_area: # Привязываемся к той же самой крупной цели
-                        # Пытаемся взять глаза из ключевых точек (YOLOv8-face: 0-левый, 1-правый)
-                        if r.keypoints is not None:
-                            kpts = r.keypoints.xy[j]
-                            if len(kpts) >= 2 and kpts[0][1] > 0 and kpts[1][1] > 0:
-                                # Среднее по Y между двумя глазами
-                                best_face_y = int((kpts[0][1] + kpts[1][1]) / 2)
-                            else:
-                                # Фолбек: 40% от верха рамки лица
-                                best_face_y = int(y1 + h * 0.4)
-                        else:
-                            best_face_y = int(y1 + h * 0.4)
-        else:
-            # Если это не лицо, а человек/животное, берем 20% от верха (район головы)
-            if best_x_target:
+    def _main_loop(self):
+        """Тот самый True луп, который ты просил."""
+        try:
+            while self.running:
+                # 1. Захват кадра
+                frame_data = self.picam2.capture_array()
+                img = frame_data[:, :, :3]
+                
+                with self.lock:
+                    self.current_frame = img.copy()
+
+                # 2. Детекция (Твоя логика)
+                face_results = self.model_face.predict(img, conf=self.CONF_FACE, verbose=False)
+                is_face_found = len(face_results[0].boxes) > 0
+                
+                results = face_results if is_face_found else self.model.predict(
+                    img, conf=self.CONF_THRESHOLD, classes=self.TARGET_CLASSES, verbose=False
+                )
+
+                best_x_target = None
+                best_face_y = None
+                max_area = 0
+
+                # Поиск цели
                 for r in results:
                     for box in r.boxes:
                         x1, y1, x2, y2 = box.xyxy[0].tolist()
-                        best_face_y = int(y1 + (y2 - y1) * 0.2)
+                        area = (x2 - x1) * (y2 - y1)
+                        if area > max_area:
+                            max_area = area
+                            best_x_target = int(x1 + (x2-x1)/2)
 
-        if best_x_target:
-            move_to(best_x_target, best_face_y)
-            last_seen_time = time.time()
-            SEARCH_TIMEOUT = 5.0
-        else:
-            if time.time() - last_seen_time > SEARCH_TIMEOUT:
-                search_mode()
-                
-        # Пауза 0.5с делает слежение очень медленным. Рекомендую 0.05 или 0.1
-        time.sleep(0.5)
+                # Наводка на глаза/голову
+                if is_face_found:
+                    for j, box in enumerate(face_results[0].boxes):
+                        x1, y1, x2, y2 = box.xyxy[0].tolist()
+                        w, h = x2 - x1, y2 - y1
+                        if (w * h) >= max_area:
+                            if face_results[0].keypoints is not None:
+                                kpts = face_results[0].keypoints.xy[j]
+                                if len(kpts) >= 2 and kpts[0][1] > 0 and kpts[1][1] > 0:
+                                    best_face_y = int((kpts[0][1] + kpts[1][1]) / 2)
+                                else:
+                                    best_face_y = int(y1 + h * 0.4)
+                            else:
+                                best_face_y = int(y1 + h * 0.4)
+                elif best_x_target:
+                    for r in results:
+                        for box in r.boxes:
+                            x1, y1, x2, y2 = box.xyxy[0].tolist()
+                            if int(x1 + (x2-x1)/2) == best_x_target:
+                                best_face_y = int(y1 + (y2 - y1) * 0.2)
 
-except KeyboardInterrupt:
-    print("\nОстановка...")
-finally:
-    picam2.stop()
-    pan_servo.release()
-    tilt_servo.release()
+                # 3. Движение
+                if best_x_target:
+                    self._move_to(best_x_target, best_face_y)
+                    self.last_seen_time = time.time()
+                    self.SEARCH_TIMEOUT = 5.0
+                else:
+                    if time.time() - self.last_seen_time > self.SEARCH_TIMEOUT:
+                        self._search_mode()
+
+                time.sleep(0.05) # Оптимальная задержка для слежения
+
+        except Exception as e:
+            print(f"[ERROR] Loop failed: {e}")
+        finally:
+            self.stop()
+
+    def _move_to(self, cx, cy):
+        if cx is None or cy is None: return
+        
+        err_x = (cx - self.CENTER_X) / self.FRAME_W
+        if abs(err_x) > self.DEADZONE:
+            if err_x < 0: self.pan_servo.increment()
+            else: self.pan_servo.decrement()
+            
+        err_y = (cy - self.CENTER_Y) / self.FRAME_H
+        if abs(err_y) > self.FACE_DEADZONE:
+            if err_y < 0: self.tilt_servo.increment()
+            else: self.tilt_servo.decrement()
+
+    def _search_mode(self):
+        if self.tilt_servo.current_pos != 0:
+            self.tilt_servo.set_position(0)
+
+        pos = self.pan_servo.current_pos
+        if pos <= -0.98: self.search_direction = -1
+        elif pos >= 0.98: self.search_direction = 1
+        
+        if self.search_direction == -1: self.pan_servo.increment()
+        else: self.pan_servo.decrement()
+
+    # --- Публичные методы ---
+
+    def get_frame(self):
+        """Возвращает текущий кадр (BGR)."""
+        with self.lock:
+            return self.current_frame.copy() if self.current_frame is not None else None
+
+    def get_frame_b64(self):
+        """Возвращает кадр в base64 для API."""
+        frame = self.get_frame()
+        if frame is None: return None
+        _, buffer = cv2.imencode('.jpg', frame)
+        return base64.b64encode(buffer).decode('utf-8')
+
+    def stop(self):
+        """Полная остановка систем."""
+        self.running = False
+        self.picam2.stop()
+        self.pan_servo.release()
+        self.tilt_servo.release()
+        print("[INFO] Eyes systems stopped.")
