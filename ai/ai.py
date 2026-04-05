@@ -62,11 +62,11 @@ class RobotAudioOutput(FrameProcessor):
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
-        if isinstance(frame, BotStartedSpeakingFrame):
-            hardware.set_display_state("speaking")
-        elif isinstance(frame, BotStoppedSpeakingFrame):
-            hardware.set_display_state("idle")
+        if isinstance(frame, BotStoppedSpeakingFrame):
+            # Ensure face returns to idle when the bot finishes speaking
+            hardware.mouth.stop_speaking()
         elif isinstance(frame, AudioRawFrame):
+            # Mouth.play() handles both: BT speaker output + RMS face animation
             hardware.play_audio_chunk(frame.audio)
 
         # Always push the frame downstream

@@ -1,5 +1,6 @@
 from face.face import Face
 from eyes.eyes import Eyes
+from mouth.mouth import Mouth
 
 
 class RobotHardwareTools:
@@ -8,6 +9,9 @@ class RobotHardwareTools:
 
         # Initialize eyes (camera + servos on pins 12 & 13)
         self.eyes = Eyes()
+
+        # Initialize mouth (audio output + face animation sync)
+        self.mouth = Mouth(face=oled_instance)
 
         # Reuse servos from Eyes — do NOT create duplicates
         self.tilt = self.eyes.tilt_servo
@@ -30,11 +34,10 @@ class RobotHardwareTools:
 
     def play_audio_chunk(self, pcm_data: bytes):
         """
-        Plays raw PCM16 24kHz audio.
-        Placeholder for audio output implementation.
+        Sends raw PCM16 24kHz mono audio to the Bluetooth speaker
+        and synchronizes OLED face animation via RMS analysis.
         """
-        # TODO: Implement audio output using PyAudio or similar
-        pass
+        self.mouth.play(pcm_data)
 
     def set_display_state(self, state: str):
         """Switch between 'idle' and 'speaking' animations."""
@@ -67,6 +70,7 @@ class RobotHardwareTools:
         return f"Neck moved {direction}"
 
     def close(self):
+        self.mouth.close()
         self.eyes.stop()
         if self.oled:
             self.oled.clear()
