@@ -102,7 +102,7 @@ async def main():
                 raw_bytes, size = hardware.get_camera_frame_raw()
                 if raw_bytes and size:
                     await task.queue_frame(
-                        InputImageRawFrame(image=raw_bytes, size=size, format="jpeg")
+                        InputImageRawFrame(image=raw_bytes, size=size, format="RGB")
                     )
             except Exception as e:
                 if not shutting_down:

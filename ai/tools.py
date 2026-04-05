@@ -35,14 +35,17 @@ class RobotHardwareTools:
         return self.eyes.get_frame_b64()
 
     def get_camera_frame_raw(self):
-        """Captures a frame and returns raw JPEG bytes + size for pipecat."""
+        """Captures a frame and returns raw RGB bytes + size for pipecat.
+        Pipecat's Image.frombytes() expects raw pixel data, NOT JPEG.
+        """
         import cv2
         frame = self.eyes.get_frame()
         if frame is None:
             return None, None
-        _, buffer = cv2.imencode('.jpg', frame)
-        h, w = frame.shape[:2]
-        return buffer.tobytes(), (w, h)
+        # OpenCV gives BGR, pipecat/PIL expects RGB
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        h, w = rgb.shape[:2]
+        return rgb.tobytes(), (w, h)
 
     def play_audio_chunk(self, pcm_data: bytes):
         """
