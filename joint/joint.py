@@ -1,6 +1,8 @@
 from gpiozero import Servo
 from gpiozero.pins.rpigpio import RPiGPIOFactory
 import threading
+import warnings
+
 
 class Joint:
     _factory = None
