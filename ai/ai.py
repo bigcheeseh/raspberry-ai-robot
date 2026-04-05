@@ -5,6 +5,7 @@ All tool definitions live in ai/tools.py.
 
 import asyncio
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 from dotenv import load_dotenv
@@ -13,15 +14,18 @@ from dotenv import load_dotenv
 from pipecat.frames.frames import (
     Frame,
     AudioRawFrame,
+    InputAudioRawFrame,
     InputImageRawFrame,
+    InputTextRawFrame,
+    LLMContextFrame,
     BotStoppedSpeakingFrame,
-    TranscriptionFrame,
     EndFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.frame_processor import FrameProcessor, FrameDirection
+from pipecat.processors.aggregators.llm_context import LLMContext
 
 # Pipecat Google Service
 from pipecat.services.google.gemini_live import GeminiLiveLLMService
@@ -83,9 +87,17 @@ async def main():
     pipeline = Pipeline([llm, audio_output])
     task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
 
+    # CRITICAL: Send initial empty context to unlock realtime input.
+    # Without this, _ready_for_realtime_input stays False and ALL input
+    # (audio, text, video) is silently dropped by the Gemini Live service.
+    await task.queue_frame(LLMContextFrame(context=LLMContext()))
+
+    # Shared shutdown flag
+    shutting_down = False
+
     # 4. Video push loop — camera frames to LLM
     async def video_push_loop():
-        while True:
+        while not shutting_down:
             try:
                 raw_bytes, size = hardware.get_camera_frame_raw()
                 if raw_bytes and size:
@@ -93,31 +105,32 @@ async def main():
                         InputImageRawFrame(image=raw_bytes, size=size, format="jpeg")
                     )
             except Exception as e:
-                print(f"[WARN] Video push error: {e}")
+                if not shutting_down:
+                    print(f"[WARN] Video push error: {e}")
             await asyncio.sleep(0.5)
 
-    # 5. Audio push loop — mic audio to LLM
+    # 5. Audio push loop — mic audio to LLM (InputAudioRawFrame, not AudioRawFrame!)
     async def audio_push_loop():
         loop = asyncio.get_event_loop()
-        while True:
+        while not shutting_down:
             try:
                 audio_chunk = await loop.run_in_executor(None, hardware.ears.listen)
                 if audio_chunk:
                     await task.queue_frame(
-                        AudioRawFrame(
+                        InputAudioRawFrame(
                             audio=audio_chunk,
                             sample_rate=hardware.ears.SAMPLE_RATE,
                             num_channels=hardware.ears.CHANNELS,
                         )
                     )
             except Exception as e:
-                print(f"[WARN] Audio push error: {e}")
+                if not shutting_down:
+                    print(f"[WARN] Audio push error: {e}")
             await asyncio.sleep(0.01)
 
     # 6. Terminal input loop — text prompts and commands
-    shutdown_event = asyncio.Event()
-
     async def terminal_loop():
+        nonlocal shutting_down
         loop = asyncio.get_event_loop()
 
         HELP_TEXT = (
@@ -134,7 +147,7 @@ async def main():
         )
         print(HELP_TEXT)
 
-        while not shutdown_event.is_set():
+        while not shutting_down:
             try:
                 cmd = await loop.run_in_executor(None, input, "robot> ")
                 cmd = cmd.strip()
@@ -143,9 +156,10 @@ async def main():
 
                 if cmd in ("quit", "exit", "q"):
                     print("[CMD] Shutting down...")
-                    shutdown_event.set()
-                    await task.queue_frame(EndFrame())
-                    break
+                    shutting_down = True
+                    hardware.close()
+                    print("[SUCCESS] Robot powered down.")
+                    os._exit(0)
 
                 elif cmd == "status":
                     ts = datetime.now().strftime("%H:%M:%S")
@@ -175,21 +189,15 @@ async def main():
                     print(HELP_TEXT)
 
                 else:
-                    # Send text prompt to AI
-                    ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+                    # Send text prompt to AI (InputTextRawFrame, not TranscriptionFrame!)
                     print(f"[PROMPT] → \"{cmd}\"")
-                    await task.queue_frame(
-                        TranscriptionFrame(
-                            text=cmd,
-                            user_id="terminal",
-                            timestamp=ts,
-                        )
-                    )
+                    await task.queue_frame(InputTextRawFrame(text=cmd))
 
             except EOFError:
                 break
             except Exception as e:
-                print(f"[TERMINAL ERROR] {e}")
+                if not shutting_down:
+                    print(f"[TERMINAL ERROR] {e}")
 
     # 7. Run all loops
     runner = PipelineRunner()
@@ -206,15 +214,16 @@ async def main():
     except KeyboardInterrupt:
         print("\n[INFO] Ctrl+C received.")
     finally:
-        print("[CLEANUP] Shutting down...")
-        hardware.close()
-        print("[SUCCESS] Robot powered down.")
+        if not shutting_down:
+            print("[CLEANUP] Shutting down...")
+            hardware.close()
+            print("[SUCCESS] Robot powered down.")
 
 
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
-        pass
-    finally:
         hardware.close()
+    except SystemExit:
+        pass
