@@ -1,6 +1,7 @@
 from face.face import Face
 from eyes.eyes import Eyes
 from mouth.mouth import Mouth
+from ears.ears import Ears
 
 
 class RobotHardwareTools:
@@ -12,6 +13,9 @@ class RobotHardwareTools:
 
         # Initialize mouth (audio output + face animation sync)
         self.mouth = Mouth(face=oled_instance)
+
+        # Initialize ears (mic input with AEC linked to mouth)
+        self.ears = Ears(mouth=self.mouth)
 
         # Reuse servos from Eyes — do NOT create duplicates
         self.tilt = self.eyes.tilt_servo
@@ -70,6 +74,7 @@ class RobotHardwareTools:
         return f"Neck moved {direction}"
 
     def close(self):
+        self.ears.close()
         self.mouth.close()
         self.eyes.stop()
         if self.oled:
