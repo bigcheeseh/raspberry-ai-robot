@@ -1,5 +1,11 @@
+"""
+Main AI pipeline — Gemini Live + robot hardware.
+All tool definitions live in ai/tools.py.
+"""
+
 import asyncio
 import os
+from datetime import datetime
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -8,8 +14,9 @@ from pipecat.frames.frames import (
     Frame,
     AudioRawFrame,
     InputImageRawFrame,
-    BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    TranscriptionFrame,
+    EndFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
@@ -19,11 +26,8 @@ from pipecat.processors.frame_processor import FrameProcessor, FrameDirection
 # Pipecat Google Service
 from pipecat.services.google.gemini_live import GeminiLiveLLMService
 
-# Pipecat function call params
-from pipecat.services.llm_service import FunctionCallParams
-
-# Custom modules
-from ai.tools import RobotHardwareTools
+# All hardware + tools in one place
+from ai.tools import RobotHardwareTools, register_tools
 from face.face import Face
 
 load_dotenv()
@@ -37,49 +41,31 @@ oled.set_animation("idle")
 
 hardware = RobotHardwareTools(oled)
 
-# --- Tool functions (new FunctionCallParams style) ---
 
-async def change_emotion_tool(params: FunctionCallParams):
-    emotion = params.arguments.get("emotion", "idle")
-    hardware.set_display_state(emotion)
-    await params.result_callback({"status": "success", "emotion": emotion})
-
-async def move_neck_tool(params: FunctionCallParams):
-    direction = params.arguments.get("direction", "center")
-    result = hardware.move_neck(direction)
-    await params.result_callback({"status": "success", "result": result})
-
-async def get_visual_context_tool(params: FunctionCallParams):
-    frame_b64 = hardware.get_camera_frame()
-    await params.result_callback({"image_data": frame_b64 or "no frame"})
-
-
-# --- Custom audio/display output processor ---
+# --- Audio/display output processor ---
 
 class RobotAudioOutput(FrameProcessor):
-    """Handles audio output and face animation based on bot speaking state."""
+    """Sends audio to BT speaker and syncs OLED face."""
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
 
         if isinstance(frame, BotStoppedSpeakingFrame):
-            # Ensure face returns to idle when the bot finishes speaking
             hardware.mouth.stop_speaking()
         elif isinstance(frame, AudioRawFrame):
-            # Mouth.play() handles both: BT speaker output + RMS face animation
             hardware.play_audio_chunk(frame.audio)
 
-        # Always push the frame downstream
         await self.push_frame(frame, direction)
 
 
 async def main():
-    # 1. Initialize Gemini Live service
+    # 1. Gemini Live service
     llm = GeminiLiveLLMService(
-        api_key=os.getenv("GOOGLE_API_KEY"),
+        api_key=os.getenv("GEMINI_API_KEY"),
         system_instruction=(
             "You are a helpful robot with an OLED face and camera eyes. "
             "You can change your facial expression, move your neck, and see through your camera. "
+            "You have a debug_log tool to print messages to the console. "
             "Use tools when appropriate."
         ),
         settings=GeminiLiveLLMService.Settings(
@@ -89,23 +75,15 @@ async def main():
         ),
     )
 
-    # Register tool functions (new single-param style)
-    llm.register_function("change_emotion", change_emotion_tool)
-    llm.register_function("move_neck", move_neck_tool)
-    llm.register_function("get_visual_context", get_visual_context_tool)
-
-    # 2. Audio + face animation output processor
-    audio_output = RobotAudioOutput()
+    # 2. Register ALL tools from tools.py
+    register_tools(llm, hardware)
 
     # 3. Build pipeline
-    pipeline = Pipeline([
-        llm,
-        audio_output,
-    ])
-
+    audio_output = RobotAudioOutput()
+    pipeline = Pipeline([llm, audio_output])
     task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True))
 
-    # 4. Video push loop — sends camera frames to the LLM
+    # 4. Video push loop — camera frames to LLM
     async def video_push_loop():
         while True:
             try:
@@ -116,22 +94,119 @@ async def main():
                     )
             except Exception as e:
                 print(f"[WARN] Video push error: {e}")
-            await asyncio.sleep(0.5)  # ~2 FPS
+            await asyncio.sleep(0.5)
 
-    # 5. Run
+    # 5. Audio push loop — mic audio to LLM
+    async def audio_push_loop():
+        loop = asyncio.get_event_loop()
+        while True:
+            try:
+                audio_chunk = await loop.run_in_executor(None, hardware.ears.listen)
+                if audio_chunk:
+                    await task.queue_frame(
+                        AudioRawFrame(
+                            audio=audio_chunk,
+                            sample_rate=hardware.ears.SAMPLE_RATE,
+                            num_channels=hardware.ears.CHANNELS,
+                        )
+                    )
+            except Exception as e:
+                print(f"[WARN] Audio push error: {e}")
+            await asyncio.sleep(0.01)
+
+    # 6. Terminal input loop — text prompts and commands
+    shutdown_event = asyncio.Event()
+
+    async def terminal_loop():
+        loop = asyncio.get_event_loop()
+
+        HELP_TEXT = (
+            "\n--- Robot Terminal ---\n"
+            "  Type text  → sends text prompt to AI\n"
+            "  quit       → shutdown robot\n"
+            "  status     → show system status\n"
+            "  idle       → set face to idle\n"
+            "  speak      → set face to speaking\n"
+            "  mute       → mute mic (disable ears)\n"
+            "  unmute     → unmute mic (enable ears)\n"
+            "  help       → show this help\n"
+            "------------------------\n"
+        )
+        print(HELP_TEXT)
+
+        while not shutdown_event.is_set():
+            try:
+                cmd = await loop.run_in_executor(None, input, "robot> ")
+                cmd = cmd.strip()
+                if not cmd:
+                    continue
+
+                if cmd in ("quit", "exit", "q"):
+                    print("[CMD] Shutting down...")
+                    shutdown_event.set()
+                    await task.queue_frame(EndFrame())
+                    break
+
+                elif cmd == "status":
+                    ts = datetime.now().strftime("%H:%M:%S")
+                    print(f"[STATUS {ts}]")
+                    print(f"  Ears:  {'active' if hardware.ears._active else 'INACTIVE'}")
+                    print(f"  Mouth: {'active' if hardware.mouth._active else 'INACTIVE'}")
+                    print(f"  AEC:   {'muted (speaker playing)' if hardware.ears.is_muted_by_aec else 'listening'}")
+                    print(f"  Face:  {hardware.oled.current_anim or 'none'}")
+
+                elif cmd == "idle":
+                    hardware.set_display_state("idle")
+                    print("[CMD] Face → idle")
+
+                elif cmd == "speak":
+                    hardware.set_display_state("speaking")
+                    print("[CMD] Face → speaking")
+
+                elif cmd == "mute":
+                    hardware.ears._active = False
+                    print("[CMD] Mic muted")
+
+                elif cmd == "unmute":
+                    hardware.ears._ensure_capture()
+                    print(f"[CMD] Mic unmuted (active={hardware.ears._active})")
+
+                elif cmd == "help":
+                    print(HELP_TEXT)
+
+                else:
+                    # Send text prompt to AI
+                    ts = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+                    print(f"[PROMPT] → \"{cmd}\"")
+                    await task.queue_frame(
+                        TranscriptionFrame(
+                            text=cmd,
+                            user_id="terminal",
+                            timestamp=ts,
+                        )
+                    )
+
+            except EOFError:
+                break
+            except Exception as e:
+                print(f"[TERMINAL ERROR] {e}")
+
+    # 7. Run all loops
     runner = PipelineRunner()
 
     try:
         await asyncio.gather(
             runner.run(task),
             video_push_loop(),
+            audio_push_loop(),
+            terminal_loop(),
         )
     except asyncio.CancelledError:
-        print("[INFO] Task cancelled.")
+        pass
     except KeyboardInterrupt:
-        print("[INFO] Stop signal received (Ctrl+C).")
+        print("\n[INFO] Ctrl+C received.")
     finally:
-        print("[CLEANUP] Shutting down systems...")
+        print("[CLEANUP] Shutting down...")
         hardware.close()
         print("[SUCCESS] Robot powered down.")
 
