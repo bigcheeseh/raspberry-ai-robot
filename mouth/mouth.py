@@ -36,7 +36,7 @@ class Mouth:
         )
         self._active = True
         # set speaker volume
-        subprocess.run(["wpctl", "set-volume", self._wpctl_id, "0.5"],
+        subprocess.run(["wpctl", "set-volume", self._wpctl_id, "0.3"],
                         capture_output=True, timeout=3)
         print(f"[MOUTH] opened, vol=0.3")
 

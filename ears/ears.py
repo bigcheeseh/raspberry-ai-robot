@@ -1,6 +1,6 @@
 """Mic input via PipeWire. PCM16 24kHz mono."""
 
-import os, re, struct, math, subprocess
+import os, re, subprocess
 
 if not os.environ.get("XDG_RUNTIME_DIR"):
     os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
@@ -69,7 +69,9 @@ class Ears:
         # return self.mouth is not None and self.mouth._bot_speaking
 
     def listen(self):
-        """Read one chunk. Returns PCM bytes or None."""
+        """Read one chunk. Returns PCM bytes or None.
+        No client-side VAD — Gemini Live has its own VAD,
+        it needs continuous audio stream to work properly."""
         if not self._active:
             return None
         if self._process.poll() is not None:
@@ -82,13 +84,6 @@ class Ears:
 
         # AEC: skip while bot talks
         if self.is_muted_by_aec:
-            return None
-
-        # VAD: skip silence
-        n = len(data) // 2
-        samples = struct.unpack(f"<{n}h", data)
-        rms = math.sqrt(sum(s * s for s in samples) / n)
-        if rms < 2500:
             return None
 
         return data

@@ -83,10 +83,6 @@ class RobotAudioOutput(FrameProcessor):
             # Offload blocking write to thread so we don't block the event loop
             loop = asyncio.get_event_loop()
             loop.run_in_executor(None, hardware.play_audio_chunk, frame.audio)
-        elif isinstance(frame, AudioRawFrame):
-            _dbg["audio_out"] += 1
-            loop = asyncio.get_event_loop()
-            loop.run_in_executor(None, hardware.play_audio_chunk, frame.audio)
 
         await self.push_frame(frame, direction)
 
