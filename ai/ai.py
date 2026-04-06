@@ -74,6 +74,7 @@ class RobotAudioOutput(FrameProcessor):
 
         if isinstance(frame, BotStartedSpeakingFrame):
             logger.info("🔊 BOT STARTED SPEAKING")
+            hardware.mouth.start_speaking()
         elif isinstance(frame, BotStoppedSpeakingFrame):
             logger.info("🔇 BOT STOPPED SPEAKING")
             hardware.mouth.stop_speaking()
@@ -142,11 +143,13 @@ async def main():
     # 5. Audio push loop — mic audio to LLM
     async def audio_push_loop():
         loop = asyncio.get_event_loop()
+        _audio_none_count = 0
         while not shutting_down:
             try:
                 audio_chunk = await loop.run_in_executor(None, hardware.ears.listen)
                 if audio_chunk:
                     _dbg["audio_in"] += 1
+                    _audio_none_count = 0
                     if _dbg["audio_in"] <= 5 or _dbg["audio_in"] % 100 == 0:
                         logger.info(f"🎙 Audio in #{_dbg['audio_in']}: {len(audio_chunk)} bytes")
                     await task.queue_frame(
@@ -156,6 +159,15 @@ async def main():
                             num_channels=hardware.ears.CHANNELS,
                         )
                     )
+                else:
+                    _audio_none_count += 1
+                    if _audio_none_count == 100:
+                        logger.warning(
+                            f"🎙 Mic silent for ~100 chunks. "
+                            f"active={hardware.ears._active} "
+                            f"aec={hardware.ears.is_muted_by_aec}"
+                        )
+                        _audio_none_count = 0
             except Exception as e:
                 if not shutting_down:
                     logger.error(f"Audio push error: {e}")
@@ -205,14 +217,13 @@ async def main():
 
                 elif cmd == "status":
                     ts = datetime.now().strftime("%H:%M:%S")
-                    pw_poll = hardware.mouth._process.poll() if hardware.mouth._process else "no process"
+                    ear_poll = hardware.ears._process.poll() if hardware.ears._process else "no process"
+                    mouth_poll = hardware.mouth._process.poll() if hardware.mouth._process else "no process"
                     print(f"[STATUS {ts}]")
-                    print(f"  Ears:   {'active' if hardware.ears._active else 'INACTIVE'}")
-                    print(f"  Mouth:  {'active' if hardware.mouth._active else 'INACTIVE'}")
-                    print(f"  pw-cat: poll={pw_poll} (None=alive, int=dead)")
-                    print(f"  AEC:    {'muted (speaker playing)' if hardware.ears.is_muted_by_aec else 'listening'}")
-                    print(f"  Face:   {hardware.oled.current_anim or 'none'}")
-                    print(f"  Played: {hardware.mouth._play_count} chunks")
+                    print(f"  Ears:   {'active' if hardware.ears._active else 'INACTIVE'}  pw-cat={ear_poll}")
+                    print(f"  Mouth:  {'active' if hardware.mouth._active else 'INACTIVE'}  pw-cat={mouth_poll}")
+                    print(f"  AEC:    {'MUTED' if hardware.ears.is_muted_by_aec else 'listening'}")
+                    print(f"  Audio: in={_dbg['audio_in']} out={_dbg['audio_out']}")
 
                 elif cmd == "idle":
                     hardware.set_display_state("idle")
@@ -227,7 +238,7 @@ async def main():
                     print("[CMD] Mic muted")
 
                 elif cmd == "unmute":
-                    hardware.ears._ensure_capture()
+                    hardware.ears._open()
                     print(f"[CMD] Mic unmuted (active={hardware.ears._active})")
 
                 elif cmd == "help":
