@@ -55,6 +55,7 @@ class RobotHardwareTools:
         self.mouth.play(pcm_data)
 
     def set_display_state(self, state: str):
+        print("set_display_state", state)
         """Switch between 'idle' and 'speaking' animations."""
         if not self.oled:
             return "OLED not active"

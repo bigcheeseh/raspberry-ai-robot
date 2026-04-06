@@ -19,13 +19,12 @@ from mouth.mouth import Mouth
 
 def main():
     print("=== Ears → Mouth Loopback Test ===")
-    print("Mic:     PipeWire source 88 (PCM2902 USB Mic)")
-    print("Speaker: PipeWire sink 81 (8Bitdo Cude Bluetooth)")
     print("Format:  PCM16, 24000 Hz, mono")
     print()
 
     # No AEC for this test (mouth=None) so we record everything
-    ears = Ears(mouth=None, source_target="88")
+    # Auto-detects USB mic source from PipeWire
+    ears = Ears(mouth=None)
 
     if not ears._active:
         print("[FAIL] Could not open audio capture. Check PipeWire and USB mic.")
@@ -69,7 +68,8 @@ def main():
     print("🔊  PLAYING BACK through Bluetooth speaker...")
     print()
 
-    mouth = Mouth(face=None, sink_target="81")
+    # Auto-detects BT speaker sink from PipeWire
+    mouth = Mouth(face=None)
 
     if not mouth._active:
         print("[FAIL] Could not open audio stream. Check PipeWire and Bluetooth.")

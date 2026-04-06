@@ -31,11 +31,10 @@ def generate_sine(frequency=440, duration=2.0, rate=24000, amplitude=0.4):
 
 def main():
     print("=== Mouth Speaker Test ===")
-    print("Target: PipeWire sink 81 (8Bitdo Cude Bluetooth)")
     print()
 
-    # Open mouth without an OLED face
-    mouth = Mouth(face=None, sink_target="81")
+    # Open mouth without an OLED face (auto-detects BT speaker)
+    mouth = Mouth(face=None)
 
     if not mouth._active:
         print("[FAIL] Could not open audio stream. Check PipeWire and Bluetooth.")
