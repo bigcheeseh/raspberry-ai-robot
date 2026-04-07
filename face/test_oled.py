@@ -1,83 +1,55 @@
+import subprocess
+import time
+import os
 from luma.core.interface.serial import spi
 from luma.oled.device import ssd1351
 from luma.core.render import canvas
-from PIL import ImageFont
-import time
-import os
+from PIL import Image
 
-# Для Raspberry Pi 5 крайне желательно иметь установленный gpiod:
-# pip install gpiod
-
-def manual_reset(pin):
+def pi5_reset(rst_pin, dc_pin):
     """
-    Ручной сброс через системные файлы, если библиотека лагает на RPi 5.
-    RST пин должен быть GPIO 27 (Pin 13).
+    Принудительный сброс через pinctrl (специфично для RPi 5).
     """
+    print(f"[DEBUG] Hard Reset через pinctrl (GPIO {rst_pin}, {dc_pin})...")
     try:
-        # Пытаемся сделать сброс через экспорт GPIO (старый метод, но часто работает как фолбек)
-        if not os.path.exists(f"/sys/class/gpio/gpio{pin}"):
-            with open("/sys/class/gpio/export", "w") as f:
-                f.write(str(pin))
-        
-        with open(f"/sys/class/gpio/gpio{pin}/direction", "w") as f:
-            f.write("out")
-            
-        print(f"[DEBUG] Выполняю Hard Reset (GPIO {pin})...")
-        with open(f"/sys/class/gpio/gpio{pin}/value", "w") as f:
-            f.write("0")
+        subprocess.run(["sudo", "pinctrl", "set", str(rst_pin), "op", "dl"], check=True)
         time.sleep(0.2)
-        with open(f"/sys/class/gpio/gpio{pin}/value", "w") as f:
-            f.write("1")
-        time.sleep(0.2)
-    except:
-        print("[DEBUG] Системный сброс не удался, полагаемся на библиотеку.")
+        subprocess.run(["sudo", "pinctrl", "set", str(rst_pin), "op", "dh"], check=True)
+        subprocess.run(["sudo", "pinctrl", "set", str(dc_pin), "op"], check=True)
+        print("[DEBUG] Сброс завершен.")
+    except Exception as e:
+        print(f"[ERROR] Не удалось выполнить pinctrl: {e}")
 
 def main():
+    RST_PIN = 27
+    DC_PIN = 25
+
     if not os.path.exists('/dev/spidev0.0'):
-        print("[CRITICAL] SPI не включен в raspi-config!")
+        print("[CRITICAL] SPI выключен! Запустите sudo raspi-config")
         return
 
-    # Настройки
-    RST_PIN = 27 # GPIO 27 (Pin 13)
-    DC_PIN = 25  # GPIO 25 (Pin 22)
-
-    # Делаем ручной сброс перед стартом
-    manual_reset(RST_PIN)
+    # 1. Железный сброс
+    pi5_reset(RST_PIN, DC_PIN)
 
     try:
-        print("[INFO] Инициализация SPI...")
-        # Пониженная частота для исключения наводок
-        serial = spi(device=0, port=0, bus_speed_hz=8000000, gpio_DC=DC_PIN, gpio_RST=RST_PIN)
+        # 2. Инициализация (низкая скорость для стабильности)
+        serial = spi(device=0, port=0, bus_speed_hz=2000000, gpio_DC=DC_PIN, gpio_RST=RST_PIN)
+        device = ssd1351(serial, width=128, height=128)
         
-        print("[INFO] Инициализация SSD1351...")
-        # У Waveshare часто порядок BGR
-        device = ssd1351(serial, width=128, height=128, rotate=0)
-
-        # Принудительно включаем дисплей (некоторые ревизии требуют явной команды)
         device.show()
-        device.contrast(255) # Максимальная яркость
+        print("[INFO] Экран инициализирован. Заливка цветом...")
 
-        print("[INFO] Отрисовка...")
+        # 3. Тестовая картинка
         with canvas(device) as draw:
-            # Заливка фона для проверки питания пикселей
-            draw.rectangle((0, 0, 127, 127), fill="blue")
-            # Контрастная рамка
-            draw.rectangle((5, 5, 122, 122), outline="white")
-            # Текст
-            draw.text((30, 50), "RPi 5 OK", fill="yellow")
-            draw.text((30, 70), "SPI BUS 0", fill="white")
+            draw.rectangle((0, 0, 127, 127), fill="red")
+            draw.text((30, 55), "PI 5 ALIVE!", fill="white")
 
-        print("[SUCCESS] Если экран все еще черный:")
-        print(f"1. Проверьте питание: VCC на 3.3V (Pin 1), а не 5V!")
-        print(f"2. Проверьте CS (Orange): должен быть на Pin 24.")
-        print(f"3. Проверьте DIN (Blue): должен быть на Pin 19.")
-        print(f"4. Проверьте CLK (Yellow): должен быть на Pin 23.")
-        
-        while True:
-            time.sleep(1)
+        print("[SUCCESS] Дисплей должен гореть КРАСНЫМ.")
+        time.sleep(10)
 
     except Exception as e:
-        print(f"[ERROR] {e}")
+        print(f"[ERROR] Ошибка инициализации: {e}")
+        print("\nСОВЕТ: Попробуй поменять местами DC и RST в коде (иногда они инвертированы на плате).")
 
 if __name__ == "__main__":
     main()
