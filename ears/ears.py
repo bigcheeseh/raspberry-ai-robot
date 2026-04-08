@@ -40,6 +40,7 @@ class Ears:
         self.mouth = mouth
         self._process = None
         self._active = False
+        self._was_muted = False  # track AEC transitions to drain stale audio
 
         wid, name = _find_node("PCM2902", "Sources")
         self._wpctl_id = wid or "88"
@@ -65,8 +66,8 @@ class Ears:
 
     @property
     def is_muted_by_aec(self):
-        return False
-        # return self.mouth is not None and self.mouth._bot_speaking
+        """Mute mic while bot speaks to prevent echo → self-interruption."""
+        return self.mouth is not None and self.mouth._bot_speaking
 
     def listen(self):
         """Read one chunk. Returns PCM bytes or None.
@@ -82,9 +83,22 @@ class Ears:
         if not data or len(data) < 4096:
             return None
 
-        # AEC: skip while bot talks
+        # AEC: skip while bot talks, mark as muted
         if self.is_muted_by_aec:
+            self._was_muted = True
             return None
+
+        # After AEC unmutes, drain stale audio from pipe buffer
+        # to avoid sending echoed bot speech to Gemini
+        if self._was_muted:
+            self._was_muted = False
+            # Discard ~0.5s of stale buffered audio (12 chunks × 4096 = ~1s at 24kHz s16)
+            for _ in range(12):
+                try:
+                    self._process.stdout.read(4096)
+                except Exception:
+                    break
+            return None  # skip this cycle, fresh audio next time
 
         return data
 

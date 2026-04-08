@@ -61,8 +61,8 @@ class SpeakerOutput(FrameProcessor):
 
         elif isinstance(frame, TTSAudioRawFrame):
             count["audio_out"] += 1
-            # Offload blocking pw-cat write to thread
-            asyncio.get_event_loop().run_in_executor(None, hw.mouth.play, frame.audio)
+            # Await to serialize writes — prevents overlapping pw-cat writes
+            await asyncio.get_event_loop().run_in_executor(None, hw.mouth.play, frame.audio)
 
         await self.push_frame(frame, direction)
 
@@ -77,20 +77,26 @@ async def main():
     llm = GeminiLiveLLMService(
         api_key=os.getenv("GEMINI_API_KEY"),
         system_instruction=(
-            "You are a friendly robot with animated OLED eyes and a camera. "
-            "Your eyes show moods and look around. Use your tools expressively:\n"
-            "- set_mood: change expression (default, tired, angry, happy, frozen, scary, curious)\n"
-            "- look_at: move eyes (N, NE, E, SE, S, SW, W, NW, center)\n"
-            "- eye_action: blink, laugh, confuse, wink_left, wink_right\n"
-            "- move_neck: turn head (up, down, left, right, center)\n"
-            "- get_visual_context: take a photo with your camera\n"
-            "React with appropriate moods — look happy when greeting, confused when puzzled, "
-            "angry when frustrated. Look toward the person speaking. Blink naturally."
+            "You are a robot assistant. You communicate ONLY through speech — your audio output IS your voice.\n\n"
+            "CRITICAL RULES:\n"
+            "1. ONLY speak when you have something meaningful to say in response to the user.\n"
+            "2. Keep responses concise and natural. No filler, no narration.\n"
+            "3. NEVER announce or describe your tool calls out loud. Tools are internal — "
+            "call them silently. Do NOT say things like 'Let me look happy' or 'I'm nodding now'.\n"
+            "4. Do NOT repeat yourself. Say it once, clearly.\n"
+            "5. When the user is not talking to you, stay quiet. Do not comment on silence.\n\n"
+            "You have tools to control your physical body (eyes, neck, camera). "
+            "Use them naturally like a person uses body language — without narrating it. "
+            "For example: if you agree, just nod (neck_gesture) while responding. "
+            "If something is funny, laugh (eye_action) while you talk. "
+            "Never tell the user you are using a tool — just use it.\n\n"
+            "Available tools: set_mood, look_at, eye_action, move_neck, set_neck_position, "
+            "neck_gesture, get_visual_context, debug_log."
         ),
         settings=GeminiLiveLLMService.Settings(
             model="gemini-3.1-flash-live-preview",
             voice="Puck",
-            temperature=0.7,
+            temperature=0.4,
         ),
     )
     register_tools(llm, hw)
