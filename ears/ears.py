@@ -1,6 +1,6 @@
 """Mic input via PipeWire. PCM16 24kHz mono."""
 
-import os, re, subprocess
+import os, re, subprocess, time
 
 if not os.environ.get("XDG_RUNTIME_DIR"):
     os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
@@ -59,15 +59,25 @@ class Ears:
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         self._active = True
-        # set mic volume
-        subprocess.run(["wpctl", "set-volume", self._wpctl_id, "0.4"],
+        # set mic volume between 0 - 1
+        VOLUME=0.8
+        subprocess.run(["wpctl", "set-volume", self._wpctl_id, VOLUME],
                         capture_output=True, timeout=3)
-        print(f"[EARS] opened, vol=0.4")
+        print(f"[EARS] opened, vol=${VOLUME}")
 
     @property
     def is_muted_by_aec(self):
-        """Mute mic while bot speaks to prevent echo → self-interruption."""
-        return self.mouth is not None and self.mouth._bot_speaking
+        """Mute mic while bot speaks to prevent echo → self-interruption.
+        Safety: auto-unmute after SPEAKING_TIMEOUT to prevent stuck state."""
+        if self.mouth is None or not self.mouth._bot_speaking:
+            return False
+        # Safety timeout — if speaking flag stuck, force-reset it
+        elapsed = time.monotonic() - self.mouth._speaking_since
+        if elapsed > self.mouth.SPEAKING_TIMEOUT:
+            print(f"[EARS] AEC safety timeout ({elapsed:.0f}s) — force unmuting")
+            self.mouth._bot_speaking = False
+            return False
+        return True
 
     def listen(self):
         """Read one chunk. Returns PCM bytes or None.

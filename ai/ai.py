@@ -27,7 +27,7 @@ from pipecat.processors.frame_processor import FrameProcessor, FrameDirection
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.services.google.gemini_live import GeminiLiveLLMService
 
-from ai.tools import RobotHardwareTools, register_tools
+from ai.tools import RobotHardwareTools, register_tools, get_tools_schema
 from face.face import Face
 
 load_dotenv()
@@ -61,8 +61,9 @@ class SpeakerOutput(FrameProcessor):
 
         elif isinstance(frame, TTSAudioRawFrame):
             count["audio_out"] += 1
-            # Await to serialize writes — prevents overlapping pw-cat writes
-            await asyncio.get_event_loop().run_in_executor(None, hw.mouth.play, frame.audio)
+            # Fire-and-forget — do NOT await, or pipeline stalls if pw-cat blocks
+            # mouth.play() uses its own lock to serialize writes
+            asyncio.get_event_loop().run_in_executor(None, hw.mouth.play, frame.audio)
 
         await self.push_frame(frame, direction)
 
@@ -76,6 +77,7 @@ async def main():
     # 1. LLM
     llm = GeminiLiveLLMService(
         api_key=os.getenv("GEMINI_API_KEY"),
+        tools=get_tools_schema(),
         system_instruction=(
             "You are a robot assistant. You communicate ONLY through speech — your audio output IS your voice.\n\n"
             "CRITICAL RULES:\n"

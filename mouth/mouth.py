@@ -11,12 +11,15 @@ from ears.ears import _find_node
 class Mouth:
     SAMPLE_RATE = 24000
     CHANNELS = 1
+    SPEAKING_TIMEOUT = 30  # safety: auto-reset _bot_speaking after 30s
 
     def __init__(self, face=None):
         self.face = face
         self._process = None
         self._active = False
         self._bot_speaking = False
+        self._speaking_since = 0  # monotonic time when speaking started
+        self._write_lock = threading.Lock()  # serialize pw-cat writes
 
         wid, name = _find_node("8Bitdo", "Sinks")
         self._wpctl_id = wid or "0"
@@ -41,7 +44,7 @@ class Mouth:
         print(f"[MOUTH] opened, vol=0.3")
 
     def play(self, pcm_data: bytes):
-        """Send PCM audio to speaker + animate face."""
+        """Send PCM audio to speaker + animate face. Thread-safe via lock."""
         if not pcm_data or not self._active:
             return
         # face animation
@@ -54,16 +57,18 @@ class Mouth:
                     self.face.set_animation("speaking", fps=12)
                 else:
                     self.face.set_animation("idle", fps=7)
-        # write to pw-cat
-        try:
-            self._process.stdin.write(pcm_data)
-            self._process.stdin.flush()
-        except (BrokenPipeError, OSError):
-            print("[MOUTH] pipe broken, restarting")
-            self._open()
+        # write to pw-cat (serialized by lock)
+        with self._write_lock:
+            try:
+                self._process.stdin.write(pcm_data)
+                self._process.stdin.flush()
+            except (BrokenPipeError, OSError):
+                print("[MOUTH] pipe broken, restarting")
+                self._open()
 
     def start_speaking(self):
         self._bot_speaking = True
+        self._speaking_since = time.monotonic()
 
     def stop_speaking(self):
         """Unmute mic after 0.5s grace period (speaker tail)."""

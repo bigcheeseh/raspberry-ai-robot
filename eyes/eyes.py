@@ -115,9 +115,9 @@ class Eyes:
                     self._move_to(best_x_target, best_face_y)
                     self.last_seen_time = time.time()
                     self.SEARCH_TIMEOUT = 5.0
-                else:
-                    if time.time() - self.last_seen_time > self.SEARCH_TIMEOUT:
-                        self._search_mode()
+                # else:
+                #     if time.time() - self.last_seen_time > self.SEARCH_TIMEOUT:
+                #         self._search_mode()
                 time.sleep(0.4)
 
 
