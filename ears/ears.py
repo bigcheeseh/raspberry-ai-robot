@@ -1,6 +1,6 @@
 """Mic input via PipeWire. PCM16 24kHz mono."""
 
-import os, re, subprocess
+import os, re,subprocess
 
 if not os.environ.get("XDG_RUNTIME_DIR"):
     os.environ["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
@@ -32,10 +32,12 @@ def _find_node(keyword, section="Sources"):
     return None, None
 
 
+
 class Ears:
     SAMPLE_RATE = 24000
     CHANNELS = 1
     CHUNK_SIZE = 4096  # ~85ms at 24kHz s16 mono
+    MIC_VOLUME = "0.4"  # Low volume = better SNR on this USB sound card
 
     def __init__(self):
         self._process = None
@@ -58,9 +60,9 @@ class Ears:
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         self._active = True
-        subprocess.run(["wpctl", "set-volume", self._wpctl_id, "0.8"],
+        subprocess.run(["wpctl", "set-volume", self._wpctl_id, self.MIC_VOLUME],
                         capture_output=True, timeout=3)
-        print("[EARS] opened, vol=0.8")
+        print(f"[EARS] opened, vol={self.MIC_VOLUME}")
 
     def read_chunk(self) -> bytes | None:
         """Read one audio chunk from mic. Blocks until data available.

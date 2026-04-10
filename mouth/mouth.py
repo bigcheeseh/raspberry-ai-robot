@@ -44,11 +44,19 @@ class Mouth:
             return
         with self._write_lock:
             try:
+                if self._process.poll() is not None:
+                    print(f"[MOUTH] pw-cat dead (exit={self._process.returncode}), restarting")
+                    self._open()
                 self._process.stdin.write(pcm_data)
                 self._process.stdin.flush()
-            except (BrokenPipeError, OSError):
-                print("[MOUTH] pipe broken, restarting")
+            except (BrokenPipeError, OSError) as e:
+                print(f"[MOUTH] pipe error: {e}, restarting")
                 self._open()
+                try:
+                    self._process.stdin.write(pcm_data)
+                    self._process.stdin.flush()
+                except Exception as e2:
+                    print(f"[MOUTH] retry failed: {e2}")
 
     def close(self):
         self._active = False

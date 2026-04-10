@@ -34,6 +34,14 @@ class RobotTransportParams(TransportParams):
     face: Optional[Face] = None
 
 
+# Pre-allocated silence for mic muting during bot speech
+_MIC_SILENCE = b'\x00' * 4096
+
+# Module-level shared state for echo suppression.
+# [0] = bot is speaking (bool), [1] = unmute-at timestamp (float)
+_echo_gate = [False, 0.0]
+
+
 class RobotInputTransport(BaseInputTransport):
     """Reads audio from USB mic (pw-cat) and video from PiCamera."""
 
@@ -58,26 +66,54 @@ class RobotInputTransport(BaseInputTransport):
         await super().cleanup()
 
     async def _mic_loop(self):
-        """Read audio from pw-cat mic and push to pipeline."""
+        """Read audio from pw-cat mic and push to pipeline.
+        
+        read_chunk() blocks for ~85ms waiting for data, so no sleep needed.
+        While bot is speaking, sends silence to prevent acoustic echo from
+        triggering Gemini's VAD and interrupting the bot's own speech.
+        """
         loop = asyncio.get_event_loop()
         count = 0
+        muted = 0
+        none_count = 0
+        logger.info("mic: loop started")
         while self._running:
             try:
                 chunk = await loop.run_in_executor(None, self._ears.read_chunk)
                 if chunk:
                     count += 1
+                    none_count = 0
+                    # Suppress echo: send silence while bot speaks
+                    # Auto-unmute when unmute_at timestamp passes
+                    now = time.time()
+                    if _echo_gate[0] and now > _echo_gate[1]:
+                        _echo_gate[0] = False
+                    if _echo_gate[0]:
+                        muted += 1
+                        chunk = _MIC_SILENCE
+                        if muted == 1:
+                            logger.debug("mic: muted (bot speaking)")
+                    elif muted > 0:
+                        logger.debug(f"mic: unmuted after {muted} silent frames")
+                        muted = 0
                     frame = InputAudioRawFrame(
                         audio=chunk,
                         sample_rate=self._ears.SAMPLE_RATE,
                         num_channels=self._ears.CHANNELS,
                     )
                     await self.push_audio_frame(frame)
-                    if count % 100 == 1:
-                        logger.debug(f"mic: pushed {count} audio frames")
+                    if count % 200 == 1:
+                        logger.info(f"mic: pushed {count} frames (muted={muted})")
+                else:
+                    none_count += 1
+                    if none_count % 10 == 1:
+                        logger.warning(f"mic: read_chunk returned None ({none_count}x)")
+                    await asyncio.sleep(0.05)
             except Exception as e:
                 if self._running:
-                    logger.error(f"mic: {e}")
-            await asyncio.sleep(0.01)
+                    logger.error(f"mic: {e}", exc_info=True)
+                await asyncio.sleep(0.1)
+        logger.info(f"mic: loop ended after {count} frames")
 
     async def _cam_loop(self):
         """Read camera frames and push to pipeline."""
@@ -112,19 +148,28 @@ class RobotOutputTransport(BaseOutputTransport):
         await self.set_transport_ready(frame)
 
     async def cleanup(self):
+        _echo_gate[0] = False
         await super().cleanup()
         if self._face:
             self._face.set_animation("idle", fps=7)
 
     _out_count = 0
+    _last_write_time = 0
 
     async def write_audio_frame(self, frame: OutputAudioRawFrame) -> bool:
         """Write audio to BT speaker via pw-cat + animate face."""
         if not frame.audio:
             return False
         self._out_count += 1
-        if self._out_count % 50 == 1:
-            logger.debug(f"speaker: writing frame #{self._out_count} ({len(frame.audio)} bytes)")
+        now = time.time()
+        # Mark bot as speaking — mic loop will send silence to suppress echo
+        # [0] = speaking flag, [1] = unmute-at timestamp (300ms after last audio frame)
+        _echo_gate[0] = True
+        _echo_gate[1] = now + 0.3
+        if self._out_count % 50 == 1 or (now - self._last_write_time > 5):
+            pw_alive = self._mouth._process and self._mouth._process.poll() is None
+            logger.info(f"speaker: frame #{self._out_count} ({len(frame.audio)}B, pw-cat alive={pw_alive})")
+        self._last_write_time = now
 
         # Face animation based on audio amplitude
         if self._face:

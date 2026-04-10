@@ -87,15 +87,14 @@ async def main():
         settings=GeminiLiveLLMService.Settings(
             model="gemini-3.1-flash-live-preview",
             voice="Puck",
-            language="he",
             temperature=0.4,
             media_resolution=GeminiMediaResolution.LOW,
-            # vad=GeminiVADParams(
-            #     start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
-            #     end_sensitivity=EndSensitivity.END_SENSITIVITY_LOW,
-            #     prefix_padding_ms=300,
-            #     silence_duration_ms=1000,
-            # ),
+            vad=GeminiVADParams(
+                start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
+                end_sensitivity=EndSensitivity.END_SENSITIVITY_LOW,
+                prefix_padding_ms=300,
+                silence_duration_ms=1500,
+            ),
         ),
     )
 
