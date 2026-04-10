@@ -1,243 +1,155 @@
 """
-Robot AI pipeline — Gemini Live multimodal with mic, speaker, camera, OLED face.
-Manual audio/video push (no transport — raw hardware via pw-cat).
+Robot AI pipeline — Gemini Live multimodal via pipecat transport.
+Uses RobotTransport for mic (pw-cat) → Gemini → speaker (pw-cat) + camera.
 """
 
 import asyncio
-import logging
 import os
-from pathlib import Path
 
 from dotenv import load_dotenv
+from loguru import logger
 
-from pipecat.frames.frames import (
-    Frame,
-    InputAudioRawFrame,
-    InputImageRawFrame,
-    InputTextRawFrame,
-    LLMContextFrame,
-    BotStartedSpeakingFrame,
-    BotStoppedSpeakingFrame,
-    TTSAudioRawFrame,
-)
+from pipecat.frames.frames import LLMRunFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
-from pipecat.processors.frame_processor import FrameProcessor, FrameDirection
 from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
 from pipecat.services.google.gemini_live import GeminiLiveLLMService
+from pipecat.services.google.gemini_live.llm import (
+    GeminiVADParams,
+    GeminiMediaResolution,
+    StartSensitivity,
+    EndSensitivity,
+)
 
-from ai.tools import RobotHardwareTools, register_tools, get_tools_schema
+# Ensure project root is on path and takes priority
+import sys
+from pathlib import Path
+_project_root = str(Path(__file__).resolve().parent.parent)
+# Remove ai/ dir from path if present (avoids 'ai' resolving to current file)
+_ai_dir = str(Path(__file__).resolve().parent)
+sys.path = [p for p in sys.path if p != _ai_dir]
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+os.chdir(_project_root)
+
+from ai.tools import RobotHardware, register_tools, get_tools_schema
+from ai.transport import RobotTransport, RobotTransportParams
 from face.face import Face
 
 load_dotenv()
 
-# --- Logging ---
-logging.basicConfig(level=logging.WARNING)
-logging.getLogger("pipecat").setLevel(logging.INFO)
-log = logging.getLogger("robot")
-log.setLevel(logging.DEBUG)
 
-# --- Hardware ---
-oled = Face()
-hw = RobotHardwareTools(oled)
-
-# --- Counters ---
-count = {"audio_in": 0, "audio_out": 0, "video_in": 0, "text_in": 0}
-
-
-# ---------------------------------------------------------------------------
-# Output processor — catches TTS audio from Gemini, sends to BT speaker
-# ---------------------------------------------------------------------------
-class SpeakerOutput(FrameProcessor):
-    async def process_frame(self, frame: Frame, direction: FrameDirection):
-        await super().process_frame(frame, direction)
-
-        if isinstance(frame, BotStartedSpeakingFrame):
-            hw.mouth.start_speaking()
-
-        elif isinstance(frame, BotStoppedSpeakingFrame):
-            hw.mouth.stop_speaking()
-
-        elif isinstance(frame, TTSAudioRawFrame):
-            count["audio_out"] += 1
-            # Fire-and-forget — do NOT await, or pipeline stalls if pw-cat blocks
-            # mouth.play() uses its own lock to serialize writes
-            asyncio.get_event_loop().run_in_executor(None, hw.mouth.play, frame.audio)
-
-        await self.push_frame(frame, direction)
+# ─── System instruction ───
+SYSTEM_INSTRUCTION = (
+    "You are a robot assistant. You communicate ONLY through speech — your audio output IS your voice.\n\n"
+    "CRITICAL RULES:\n"
+    "1. ONLY speak when you have something meaningful to say in response to the user.\n"
+    "2. Keep responses concise and natural. No filler, no narration.\n"
+    "3. NEVER announce or describe your tool calls out loud. Tools are internal — "
+    "call them silently. Do NOT say things like 'Let me look happy' or 'I'm nodding now'.\n"
+    "4. Do NOT repeat yourself. Say it once, clearly.\n"
+    "5. When the user is not talking to you, stay quiet. Do not comment on silence.\n\n"
+    "You have tools to control your physical body (eyes, neck, camera). "
+    "Use them naturally like a person uses body language — without narrating it. "
+    "For example: if you agree, just nod (neck_gesture) while responding. "
+    "If something is funny, laugh (eye_action) while you talk. "
+    "Never tell the user you are using a tool — just use it.\n\n"
+    "Available tools: set_mood, look_at, eye_action, move_neck, set_neck_position, "
+    "neck_gesture, get_visual_context, debug_log."
+)
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 async def main():
-    shutting_down = False
+    # --- Hardware ---
+    face = Face()
 
-    # 1. LLM
+    # --- Transport: mic + speaker + camera ---
+    transport = RobotTransport(
+        RobotTransportParams(
+            audio_in_enabled=True,
+            audio_in_sample_rate=24000,
+            audio_in_channels=1,
+            audio_out_enabled=True,
+            audio_out_sample_rate=24000,
+            audio_out_channels=1,
+            video_in_enabled=True,
+            face=face,
+        )
+    )
+
+    # --- LLM ---
     llm = GeminiLiveLLMService(
         api_key=os.getenv("GEMINI_API_KEY"),
         tools=get_tools_schema(),
-        system_instruction=(
-            "You are a robot assistant. You communicate ONLY through speech — your audio output IS your voice.\n\n"
-            "CRITICAL RULES:\n"
-            "1. ONLY speak when you have something meaningful to say in response to the user.\n"
-            "2. Keep responses concise and natural. No filler, no narration.\n"
-            "3. NEVER announce or describe your tool calls out loud. Tools are internal — "
-            "call them silently. Do NOT say things like 'Let me look happy' or 'I'm nodding now'.\n"
-            "4. Do NOT repeat yourself. Say it once, clearly.\n"
-            "5. When the user is not talking to you, stay quiet. Do not comment on silence.\n\n"
-            "You have tools to control your physical body (eyes, neck, camera). "
-            "Use them naturally like a person uses body language — without narrating it. "
-            "For example: if you agree, just nod (neck_gesture) while responding. "
-            "If something is funny, laugh (eye_action) while you talk. "
-            "Never tell the user you are using a tool — just use it.\n\n"
-            "Available tools: set_mood, look_at, eye_action, move_neck, set_neck_position, "
-            "neck_gesture, get_visual_context, debug_log."
-        ),
+        system_instruction=SYSTEM_INSTRUCTION,
         settings=GeminiLiveLLMService.Settings(
             model="gemini-3.1-flash-live-preview",
             voice="Puck",
+            language="he",
             temperature=0.4,
+            media_resolution=GeminiMediaResolution.LOW,
+            # vad=GeminiVADParams(
+            #     start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
+            #     end_sensitivity=EndSensitivity.END_SENSITIVITY_LOW,
+            #     prefix_padding_ms=300,
+            #     silence_duration_ms=1000,
+            # ),
         ),
     )
+
+    # --- Register tools ---
+    hw = RobotHardware(face=face, eyes=transport._eyes)
+
     register_tools(llm, hw)
 
-    # 2. Pipeline: LLM → Speaker
-    task = PipelineTask(
-        Pipeline([llm, SpeakerOutput()]),
-        params=PipelineParams(allow_interruptions=True),
+    # --- Context + aggregators ---
+    context = LLMContext()
+    user_aggregator, assistant_aggregator = LLMContextAggregatorPair(context)
+
+    # --- Pipeline ---
+    pipeline = Pipeline(
+        [
+            transport.input(),
+            user_aggregator,
+            llm,
+            transport.output(),
+            assistant_aggregator,
+        ]
     )
-    # Unlock Gemini realtime input with empty context
-    await task.queue_frame(LLMContextFrame(context=LLMContext()))
 
-    # ------------------------------------------------------------------
-    # Mic → Gemini (continuous PCM stream, no client-side VAD)
-    # ------------------------------------------------------------------
-    async def mic_loop():
-        loop = asyncio.get_event_loop()
-        while not shutting_down:
-            try:
-                chunk = await loop.run_in_executor(None, hw.ears.listen)
-                if chunk:
-                    count["audio_in"] += 1
-                    await task.queue_frame(InputAudioRawFrame(
-                        audio=chunk,
-                        sample_rate=hw.ears.SAMPLE_RATE,
-                        num_channels=hw.ears.CHANNELS,
-                    ))
-            except Exception as e:
-                if not shutting_down:
-                    log.error(f"mic: {e}")
-            await asyncio.sleep(0.01)
+    task = PipelineTask(
+        pipeline,
+        params=PipelineParams(
+            allow_interruptions=True,
+            enable_metrics=True,
+            enable_usage_metrics=True,
+        ),
+        idle_timeout_secs=0,  # disable idle timeout (local hardware, always running)
+    )
 
-    # ------------------------------------------------------------------
-    # Camera → Gemini (one frame every 0.5s)
-    # ------------------------------------------------------------------
-    async def cam_loop():
-        while not shutting_down:
-            try:
-                raw, size = hw.get_camera_frame_raw()
-                if raw and size:
-                    count["video_in"] += 1
-                    await task.queue_frame(
-                        InputImageRawFrame(image=raw, size=size, format="RGB")
-                    )
-            except Exception as e:
-                if not shutting_down:
-                    log.error(f"cam: {e}")
-            await asyncio.sleep(0.5)
+    # --- Start ---
+    # Kick off conversation with initial LLM run
+    await task.queue_frames([LLMRunFrame()])
 
-    # ------------------------------------------------------------------
-    # Terminal — user commands + text prompts
-    # ------------------------------------------------------------------
-    async def terminal():
-        nonlocal shutting_down
-        loop = asyncio.get_event_loop()
+    # Unpause audio/video after LLM connects (give it 3s to establish session)
+    async def unpause_after_connect():
+        await asyncio.sleep(3)
+        logger.info("Unpausing audio and video input")
+        llm.set_audio_input_paused(False)
+        llm.set_video_input_paused(False)
 
-        HELP = (
-            "\n--- Robot Terminal ---\n"
-            "  <text>   send text prompt to AI\n"
-            "  status   show system status\n"
-            "  mute     mute mic\n"
-            "  unmute   unmute mic\n"
-            "  idle     face → idle\n"
-            "  speak    face → speaking\n"
-            "  quit     shutdown\n"
-            "  help     show this\n"
-            "------------------------\n"
-        )
-        print(HELP)
+    asyncio.create_task(unpause_after_connect())
 
-        while not shutting_down:
-            try:
-                cmd = (await loop.run_in_executor(None, input, "robot> ")).strip()
-                if not cmd:
-                    continue
-
-                if cmd in ("quit", "exit", "q"):
-                    shutting_down = True
-                    hw.close()
-                    print("Bye.")
-                    os._exit(0)
-
-                elif cmd == "status":
-                    ep = hw.ears._process.poll() if hw.ears._process else "X"
-                    mp = hw.mouth._process.poll() if hw.mouth._process else "X"
-                    aec = "MUTED" if hw.ears.is_muted_by_aec else "ok"
-                    print(f"  ears={ep}  mouth={mp}  aec={aec}")
-                    print(f"  audio_in={count['audio_in']}  audio_out={count['audio_out']}  video={count['video_in']}")
-
-                elif cmd == "mute":
-                    hw.ears._active = False
-                    print("  muted")
-
-                elif cmd == "unmute":
-                    hw.ears._open()
-                    print("  unmuted")
-
-                elif cmd == "idle":
-                    hw.oled.set_mood("default")
-                    print("  mood → default")
-
-                elif cmd == "speak":
-                    hw.oled.set_mood("happy")
-                    print("  mood → happy")
-
-                elif cmd == "help":
-                    print(HELP)
-
-                else:
-                    count["text_in"] += 1
-                    log.info(f"text #{count['text_in']}: {cmd}")
-                    await task.queue_frame(InputTextRawFrame(text=cmd))
-
-            except EOFError:
-                break
-            except Exception as e:
-                if not shutting_down:
-                    print(f"  error: {e}")
-
-    # ------------------------------------------------------------------
-    # Run everything
-    # ------------------------------------------------------------------
-    runner = PipelineRunner()
+    # --- Run ---
+    runner = PipelineRunner(handle_sigint=True)
     try:
-        await asyncio.gather(
-            runner.run(task),
-            mic_loop(),
-            cam_loop(),
-            terminal(),
-        )
-    except (asyncio.CancelledError, KeyboardInterrupt):
-        pass
+        await runner.run(task)
     finally:
-        if not shutting_down:
-            hw.close()
+        await transport.cleanup()
+        face.clear()
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except (KeyboardInterrupt, SystemExit):
-        hw.close()
+    asyncio.run(main())

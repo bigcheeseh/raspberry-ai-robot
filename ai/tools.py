@@ -11,40 +11,25 @@ import zon
 
 from face.face import Face
 from eyes.eyes import Eyes
-from mouth.mouth import Mouth
-from ears.ears import Ears
 from pipecat.adapters.schemas.function_schema import FunctionSchema
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
 
 
 # ─────────────────────────────────────────────────────────
-#  Hardware
+#  Hardware reference holder for tools
 # ─────────────────────────────────────────────────────────
 
-class RobotHardwareTools:
-    def __init__(self, oled_instance: Face):
-        self.oled = oled_instance
-        self.eyes = Eyes()
-        self.mouth = Mouth(face=oled_instance)
-        self.ears = Ears(mouth=self.mouth)
-        self.tilt = self.eyes.tilt_servo
-        self.pan = self.eyes.pan_servo
-        print("[INFO] Hardware initialized.")
+class RobotHardware:
+    """Holds references to hardware owned by the transport."""
+
+    def __init__(self, face: Face, eyes: Eyes):
+        self.face = face
+        self.eyes = eyes
+        self.tilt = eyes.tilt_servo
+        self.pan = eyes.pan_servo
 
     def get_camera_frame(self):
         return self.eyes.get_frame_b64()
-
-    def get_camera_frame_raw(self):
-        import cv2
-        frame = self.eyes.get_frame()
-        if frame is None:
-            return None, None
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        h, w = rgb.shape[:2]
-        return rgb.tobytes(), (w, h)
-
-    def play_audio_chunk(self, pcm_data: bytes):
-        self.mouth.play(pcm_data)
 
     def move_neck(self, direction: str, steps: int = 1):
         if not self.tilt or not self.pan:
@@ -89,13 +74,6 @@ class RobotHardwareTools:
             self.pan.set_position(pos)
             time.sleep(0.15)
         return "Shook head"
-
-    def close(self):
-        self.ears.close()
-        self.mouth.close()
-        self.eyes.stop()
-        if self.oled:
-            self.oled.clear()
 
 
 # ─────────────────────────────────────────────────────────
@@ -265,31 +243,31 @@ def get_tools_schema() -> ToolsSchema:
 #  Tool Handlers — called by Gemini via pipecat
 # ─────────────────────────────────────────────────────────
 
-def register_tools(llm, hw: RobotHardwareTools):
+def register_tools(llm, hw: RobotHardware):
     """Create handler functions and register them with the LLM."""
     from pipecat.services.llm_service import FunctionCallParams
 
     async def set_mood(params: FunctionCallParams):
         args = _TOOLS_BY_NAME["set_mood"].validate(params.arguments)
         mood = args.get("mood", "default")
-        hw.oled.set_mood(mood)
+        hw.face.set_mood(mood)
         await params.result_callback({"status": "ok", "mood": mood})
 
     async def look_at(params: FunctionCallParams):
         args = _TOOLS_BY_NAME["look_at"].validate(params.arguments)
         direction = args.get("direction", "center")
-        hw.oled.set_position(direction)
+        hw.face.set_position(direction)
         await params.result_callback({"status": "ok", "direction": direction})
 
     async def eye_action(params: FunctionCallParams):
         args = _TOOLS_BY_NAME["eye_action"].validate(params.arguments)
         action = args.get("action", "blink")
         actions = {
-            "blink": lambda: hw.oled.blink(),
-            "laugh": lambda: hw.oled.laugh(),
-            "confuse": lambda: hw.oled.confuse(),
-            "wink_left": lambda: hw.oled.blink(left=True, right=False),
-            "wink_right": lambda: hw.oled.blink(left=False, right=True),
+            "blink": lambda: hw.face.blink(),
+            "laugh": lambda: hw.face.laugh(),
+            "confuse": lambda: hw.face.confuse(),
+            "wink_left": lambda: hw.face.blink(left=True, right=False),
+            "wink_right": lambda: hw.face.blink(left=False, right=True),
         }
         if action in actions:
             actions[action]()
@@ -333,9 +311,9 @@ def register_tools(llm, hw: RobotHardwareTools):
         await params.result_callback({"status": "logged"})
 
     handlers = {
-        # "set_mood": set_mood,
-        # "look_at": look_at,
-        # "eye_action": eye_action,
+        "set_mood": set_mood,
+        "look_at": look_at,
+        "eye_action": eye_action,
         "move_neck": move_neck,
         "set_neck_position": set_neck_position,
         "neck_gesture": neck_gesture,

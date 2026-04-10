@@ -164,6 +164,15 @@ class Eyes:
         _, buffer = cv2.imencode('.jpg', frame)
         return base64.b64encode(buffer).decode('utf-8')
 
+    def get_frame_raw(self):
+        """Return (rgb_bytes, (width, height)) for pipecat InputImageRawFrame."""
+        frame = self.get_frame()
+        if frame is None:
+            return None, None
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        h, w = rgb.shape[:2]
+        return rgb.tobytes(), (w, h)
+
     def stop(self):
         """Полная остановка систем."""
         self.running = False
