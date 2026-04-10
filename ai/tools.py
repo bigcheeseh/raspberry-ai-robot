@@ -118,45 +118,45 @@ NECK_DIRS = ["up", "down", "left", "right", "center"]
 GESTURES = ["nod", "shake"]
 
 TOOLS: List[ToolDef] = [
-    ToolDef(
-        name="set_mood",
-        description="Change the robot's facial expression on the OLED eyes.",
-        validator=zon.record({"mood": zon.enum(MOODS)}),
-        properties={
-            "mood": {
-                "type": "string",
-                "description": "The mood/expression to show.",
-                "enum": MOODS,
-            }
-        },
-        required=["mood"],
-    ),
-    ToolDef(
-        name="look_at",
-        description="Move the robot's OLED eyes to look in a direction.",
-        validator=zon.record({"direction": zon.enum(DIRECTIONS_EYE)}),
-        properties={
-            "direction": {
-                "type": "string",
-                "description": "Direction to look.",
-                "enum": DIRECTIONS_EYE,
-            }
-        },
-        required=["direction"],
-    ),
-    ToolDef(
-        name="eye_action",
-        description="Trigger a one-shot eye animation on the OLED.",
-        validator=zon.record({"action": zon.enum(EYE_ACTIONS)}),
-        properties={
-            "action": {
-                "type": "string",
-                "description": "The eye animation to perform.",
-                "enum": EYE_ACTIONS,
-            }
-        },
-        required=["action"],
-    ),
+    # ToolDef(
+    #     name="set_mood",
+    #     description="Change the robot's facial expression on the OLED eyes.",
+    #     validator=zon.record({"mood": zon.enum(MOODS)}),
+    #     properties={
+    #         "mood": {
+    #             "type": "string",
+    #             "description": "The mood/expression to show.",
+    #             "enum": MOODS,
+    #         }
+    #     },
+    #     required=["mood"],
+    # ),
+    # ToolDef(
+    #     name="look_at",
+    #     description="Move the robot's OLED eyes to look in a direction.",
+    #     validator=zon.record({"direction": zon.enum(DIRECTIONS_EYE)}),
+    #     properties={
+    #         "direction": {
+    #             "type": "string",
+    #             "description": "Direction to look.",
+    #             "enum": DIRECTIONS_EYE,
+    #         }
+    #     },
+    #     required=["direction"],
+    # ),
+    # ToolDef(
+    #     name="eye_action",
+    #     description="Trigger a one-shot eye animation on the OLED.",
+    #     validator=zon.record({"action": zon.enum(EYE_ACTIONS)}),
+    #     properties={
+    #         "action": {
+    #             "type": "string",
+    #             "description": "The eye animation to perform.",
+    #             "enum": EYE_ACTIONS,
+    #         }
+    #     },
+    #     required=["action"],
+    # ),
     ToolDef(
         name="move_neck",
         description="Move the robot's neck incrementally. Each step is about 3 degrees.",
@@ -209,25 +209,18 @@ TOOLS: List[ToolDef] = [
         },
         required=["gesture"],
     ),
-    ToolDef(
-        name="get_visual_context",
-        description="Capture a photo from the robot's camera and return it as base64 JPEG.",
-        validator=zon.record({}),
-        properties={},
-        required=[],
-    ),
-    ToolDef(
-        name="debug_log",
-        description="Print a debug message to the robot's console (not spoken to user).",
-        validator=zon.record({"message": zon.string()}),
-        properties={
-            "message": {
-                "type": "string",
-                "description": "The debug message to log.",
-            }
-        },
-        required=["message"],
-    ),
+    # ToolDef(
+    #     name="debug_log",
+    #     description="Print a debug message to the robot's console (not spoken to user).",
+    #     validator=zon.record({"message": zon.string()}),
+    #     properties={
+    #         "message": {
+    #             "type": "string",
+    #             "description": "The debug message to log.",
+    #         }
+    #     },
+    #     required=["message"],
+    # ),
 ]
 
 # Index by name for quick lookup
@@ -300,10 +293,6 @@ def register_tools(llm, hw: RobotHardware):
             result = f"Unknown gesture: {gesture}"
         await params.result_callback({"status": "ok", "result": result})
 
-    async def get_visual_context(params: FunctionCallParams):
-        frame_b64 = hw.get_camera_frame()
-        await params.result_callback({"image_data": frame_b64 or "no frame"})
-
     async def debug_log(params: FunctionCallParams):
         args = _TOOLS_BY_NAME["debug_log"].validate(params.arguments)
         msg = args.get("message", "")
@@ -311,14 +300,13 @@ def register_tools(llm, hw: RobotHardware):
         await params.result_callback({"status": "logged"})
 
     handlers = {
-        "set_mood": set_mood,
-        "look_at": look_at,
-        "eye_action": eye_action,
+        # "set_mood": set_mood,
+        # "look_at": look_at,
+        # "eye_action": eye_action,
         "move_neck": move_neck,
         "set_neck_position": set_neck_position,
         "neck_gesture": neck_gesture,
-        "get_visual_context": get_visual_context,
-        "debug_log": debug_log,
+        # "debug_log": debug_log,
     }
 
     for name, func in handlers.items():

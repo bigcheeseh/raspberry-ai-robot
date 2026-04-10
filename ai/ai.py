@@ -51,13 +51,13 @@ SYSTEM_INSTRUCTION = (
     "call them silently. Do NOT say things like 'Let me look happy' or 'I'm nodding now'.\n"
     "4. Do NOT repeat yourself. Say it once, clearly.\n"
     "5. When the user is not talking to you, stay quiet. Do not comment on silence.\n\n"
-    "You have tools to control your physical body (eyes, neck, camera). "
+    "You have tools to control your physical body (neck). "
     "Use them naturally like a person uses body language — without narrating it. "
     "For example: if you agree, just nod (neck_gesture) while responding. "
-    "If something is funny, laugh (eye_action) while you talk. "
     "Never tell the user you are using a tool — just use it.\n\n"
-    "Available tools: set_mood, look_at, eye_action, move_neck, set_neck_position, "
-    "neck_gesture, get_visual_context, debug_log."
+    "You already see the camera feed continuously — do NOT call get_visual_context, "
+    "just describe what you see from the video stream.\n\n"
+    "Available tools: move_neck, set_neck_position, neck_gesture, get_visual_context."
 )
 
 
@@ -122,6 +122,7 @@ async def main():
         pipeline,
         params=PipelineParams(
             allow_interruptions=True,
+            enable_function_call_interruption=False,
             enable_metrics=True,
             enable_usage_metrics=True,
         ),
