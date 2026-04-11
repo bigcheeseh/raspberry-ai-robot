@@ -34,18 +34,17 @@ class RobotHardware:
     def move_neck(self, direction: str, steps: int = 1):
         if not self.tilt or not self.pan:
             return "Servos not active"
-        for _ in range(steps):
-            if direction == "up":
-                self.tilt.decrement()
-            elif direction == "down":
-                self.tilt.increment()
-            elif direction == "left":
-                self.pan.increment()
-            elif direction == "right":
-                self.pan.decrement()
-            elif direction == "center":
-                self.tilt.set_position(0.0)
-                self.pan.set_position(0.0)
+        if direction == "up":
+            self.tilt.move(steps)
+        elif direction == "down":
+            self.tilt.move(-steps)
+        elif direction == "left":
+            self.pan.move(-steps)
+        elif direction == "right":
+            self.pan.move(steps)
+        elif direction == "center":
+            self.tilt.set_position(0.0)
+            self.pan.set_position(0.0)
         return f"Neck moved {direction} x{steps}, pos=({self.pan.current_pos:.2f}, {self.tilt.current_pos:.2f})"
 
     def set_neck_position(self, pan: float = None, tilt: float = None):
@@ -191,7 +190,7 @@ TOOLS: List[ToolDef] = [
             },
             "tilt": {
                 "type": "number",
-                "description": "Up-down: -1.0 = full up, 0 = center, 1.0 = full down.",
+                "description": "Up-down: 1.0 = full up, 0 = center, -1.0 = full down.",
             },
         },
         required=[],
