@@ -51,7 +51,7 @@ class Eyes:
         self.CONF_THRESHOLD = 0.3
         self.CONF_FACE = 0.5
         self.SEARCH_TIMEOUT = 5.0
-        self.DEADZONE = 0.1
+        self.DEADZONE = 0.05
         self.FACE_DEADZONE = 0.05
         self.MAX_SCAN_SWEEPS = 4  # 4 half-sweeps = 2 full sweeps
 
@@ -69,7 +69,7 @@ class Eyes:
         self.picam2.start()
 
         # Servos
-        self.pan_servo = Joint(pin=13, initial_pos=0.0, step=0.05)
+        self.pan_servo = Joint(pin=13, initial_pos=0.0, step=0.1)
         self.tilt_servo = Joint(pin=12, initial_pos=0.0, step=0.05)
 
         # State
@@ -140,7 +140,7 @@ class Eyes:
                 elif self.mode == self.MODE_SEARCH:
                     self._process_search(frame)
 
-                # time.sleep(0.0)
+                time.sleep(0.3)
         except Exception as e:
             print(f"[EYES] Loop error: {e}")
         finally:
@@ -330,11 +330,12 @@ class Eyes:
             return
 
         err_x = (cx - self.CENTER_X) / self.FRAME_W
+        print("err_x", err_x)
         if abs(err_x) > self.DEADZONE:
             if err_x < 0:
-                self.pan_servo.decrement()   # target left → pan left
+                self.pan_servo.increment()   # target left → pan left
             else:
-                self.pan_servo.increment()   # target right → pan right
+                self.pan_servo.decrement()   # target right → pan right
 
         err_y = (cy - self.CENTER_Y) / self.FRAME_H
         if abs(err_y) > self.FACE_DEADZONE:
