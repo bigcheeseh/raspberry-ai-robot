@@ -69,8 +69,10 @@ class Face:
         self._lh_t = self.eh;  self._rh_t = self.eh
         self._lw_t = self.ew;  self._rw_t = self.ew
         # Positions (left eye origin — right eye computed from it)
+        # Eyes constrained to bottom half of the screen (y >= H//2)
+        self._y_min = self.H // 2           # top of bottom half
         self._lx = (self.W - (self.ew * 2 + self.space)) // 2
-        self._ly = (self.H - self.eh) // 2
+        self._ly = self._y_min + (self.H // 2 - self.eh) // 2
         self._lx_t = self._lx;  self._ly_t = self._ly
         self._sp = self.space;  self._sp_t = self.space
 
@@ -153,21 +155,24 @@ class Face:
         self._mood = mood
 
     def set_position(self, direction: str):
-        """Move eyes: N, NE, E, SE, S, SW, W, NW, center."""
+        """Move eyes: N, NE, E, SE, S, SW, W, NW, center.
+        Eyes are constrained to the bottom half of the screen."""
         d = DIRS.get(direction, 0)
         max_x = self.W - self._lw - self._sp - self._rw
-        max_y = self.H - self.eh
+        min_y = self._y_min                # top of bottom half
+        max_y = self.H - self.eh           # bottom limit
+        mid_y = (min_y + max_y) // 2       # center of bottom half
 
         positions = {
-            1: (max_x // 2, 0),          # N
-            2: (max_x, 0),               # NE
-            3: (max_x, max_y // 2),      # E
-            4: (max_x, max_y),           # SE
-            5: (max_x // 2, max_y),      # S
-            6: (0, max_y),               # SW
-            7: (0, max_y // 2),          # W
-            8: (0, 0),                   # NW
-            0: (max_x // 2, max_y // 2), # center
+            1: (max_x // 2, min_y),        # N
+            2: (max_x, min_y),             # NE
+            3: (max_x, mid_y),             # E
+            4: (max_x, max_y),             # SE
+            5: (max_x // 2, max_y),        # S
+            6: (0, max_y),                 # SW
+            7: (0, mid_y),                 # W
+            8: (0, min_y),                 # NW
+            0: (max_x // 2, mid_y),        # center
         }
         self._lx_t, self._ly_t = positions[d]
 
@@ -275,12 +280,13 @@ class Face:
             self.blink()
             self._blink_next = now + self._blink_interval + randint(0, int(self._blink_variation))
 
-        # --- Idle ---
+        # --- Idle (eyes constrained to bottom half) ---
         if self._idle and now >= self._idle_next:
             max_x = max(1, self.W - self._lw - self._sp - self._rw)
-            max_y = max(1, self.H - self.eh)
+            min_y = self._y_min
+            max_y = max(min_y, self.H - self.eh)
             self._lx_t = randint(0, max_x)
-            self._ly_t = randint(0, max_y)
+            self._ly_t = randint(min_y, max_y)
             self._idle_next = now + self._idle_interval + randint(0, int(self._idle_variation))
 
         # --- One-shot: laugh (vertical flicker) ---

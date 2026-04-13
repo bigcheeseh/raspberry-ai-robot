@@ -217,17 +217,17 @@ TOOLS: List[ToolDef] = [
         description="Set exact neck servo positions for precise head positioning.",
         validator=zon.record({
             "pan": zon.number().min(-1.0).max(1.0).optional(),
-            # "tilt": zon.number().min(-1.0).max(1.0).optional(),
+            "tilt": zon.number().min(-1.0).max(1.0).optional(),
         }),
         properties={
             "pan": {
                 "type": "number",
                 "description": "Left-right: -1.0 = full left, 0 = center, 1.0 = full right.",
             },
-            # "tilt": {
-            #     "type": "number",
-            #     "description": "Up-down: 1.0 = full up, 0 = center, -1.0 = full down.",
-            # },
+            "tilt": {
+                "type": "number",
+                "description": "Up-down: 1.0 = full up, 0 = center, -1.0 = full down.",
+            },
         },
         required=[],
     ),

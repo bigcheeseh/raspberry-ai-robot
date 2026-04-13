@@ -142,6 +142,8 @@ class RobotOutputTransport(BaseOutputTransport):
         self._mouth = mouth
         self._face = face
         self._executor = ThreadPoolExecutor(max_workers=1)
+        self._is_speaking = False      # track state to avoid redundant mood switches
+        self._silence_since = 0.0      # when RMS last dropped below threshold
 
     async def start(self, frame: StartFrame):
         await super().start(frame)
@@ -151,7 +153,7 @@ class RobotOutputTransport(BaseOutputTransport):
         _echo_gate[0] = False
         await super().cleanup()
         if self._face:
-            self._face.set_animation("idle", fps=7)
+            self._face.set_mood("default")
 
     _out_count = 0
     _last_write_time = 0
@@ -171,16 +173,25 @@ class RobotOutputTransport(BaseOutputTransport):
             logger.info(f"speaker: frame #{self._out_count} ({len(frame.audio)}B, pw-cat alive={pw_alive})")
         self._last_write_time = now
 
-        # Face animation based on audio amplitude
+        # Face mood: only switch on state transitions (not every frame)
         if self._face:
             n = len(frame.audio) // 2
             if n > 0:
                 samples = struct.unpack(f"<{n}h", frame.audio)
                 rms = math.sqrt(sum(s * s for s in samples) / n)
                 if rms > 500:
-                    self._face.set_animation("speaking", fps=12)
+                    self._silence_since = 0.0
+                    if not self._is_speaking:
+                        self._is_speaking = True
+                        self._face.set_mood("happy")
                 else:
-                    self._face.set_animation("idle", fps=7)
+                    if self._silence_since == 0.0:
+                        self._silence_since = now
+                    # Only switch back to default after 200ms of silence
+                    # (avoids flicker during natural speech pauses)
+                    if self._is_speaking and (now - self._silence_since > 0.2):
+                        self._is_speaking = False
+                        self._face.set_mood("default")
 
         # Write to pw-cat (non-blocking)
         await self.get_event_loop().run_in_executor(

@@ -51,13 +51,21 @@ SYSTEM_INSTRUCTION = (
     "call them silently. Do NOT say things like 'Let me look happy' or 'I'm nodding now'.\n"
     "4. Do NOT repeat yourself. Say it once, clearly.\n"
     "5. When the user is not talking to you, stay quiet. Do not comment on silence.\n\n"
-    "You have tools to control your physical body (neck). "
+    "You have tools to control your physical body and face. "
     "Use them naturally like a person uses body language — without narrating it. "
     "For example: if you agree, just nod (neck_gesture) while responding. "
     "Never tell the user you are using a tool — just use it.\n\n"
-    "You already see the camera feed continuously — do NOT call get_visual_context, "
-    "just describe what you see from the video stream.\n\n"
-    "Available tools: move_neck, set_neck_position, neck_gesture, get_visual_context."
+    "You already see the camera feed continuously — just describe what you see from the video stream.\n\n"
+    "Available tools:\n"
+    "- set_mood: change OLED face expression (default, tired, angry, happy, frozen, scary, curious)\n"
+    "- look_at: move OLED eyes direction (N, NE, E, SE, S, SW, W, NW, center)\n"
+    "- eye_action: trigger eye animation (blink, laugh, confuse, wink_left, wink_right)\n"
+    "- move_neck: move neck incrementally (up/down/left/right/center, 1-10 steps)\n"
+    "- set_neck_position: set exact pan/tilt servo positions (-1.0 to 1.0)\n"
+    "- neck_gesture: nod or shake head\n"
+    "- set_camera_mode: control camera tracking (face/object/search/idle)\n"
+    "- get_camera_status: check camera mode and servo positions\n"
+    "- debug_log: log a message to console (not spoken)"
 )
 
 
@@ -89,6 +97,7 @@ async def main():
             voice="Puck",
             temperature=0.4,
             media_resolution=GeminiMediaResolution.LOW,
+            language="ru",
             vad=GeminiVADParams(
                 start_sensitivity=StartSensitivity.START_SENSITIVITY_LOW,
                 end_sensitivity=EndSensitivity.END_SENSITIVITY_LOW,
