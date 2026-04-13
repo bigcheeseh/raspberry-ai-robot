@@ -51,8 +51,8 @@ class Eyes:
         self.CONF_THRESHOLD = 0.3
         self.CONF_FACE = 0.5
         self.SEARCH_TIMEOUT = 5.0
-        self.DEADZONE = 0.05
-        self.FACE_DEADZONE = 0.05
+        self.DEADZONE = 0.1
+        self.FACE_DEADZONE = 0.1
         self.MAX_SCAN_SWEEPS = 4  # 4 half-sweeps = 2 full sweeps
 
         # Models

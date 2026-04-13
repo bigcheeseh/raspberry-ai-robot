@@ -31,6 +31,8 @@ class RobotHardware:
     def get_camera_frame(self):
         return self.eyes.get_frame_b64()
 
+    # ── Neck movement ──
+
     def move_neck(self, direction: str, steps: int = 1):
         if not self.tilt or not self.pan:
             return "Servos not active"
@@ -74,6 +76,39 @@ class RobotHardware:
             time.sleep(0.15)
         return "Shook head"
 
+    # ── Camera Eyes modes ──
+
+    def set_camera_mode(self, mode: str, target: str = None):
+        print("camera mode", mode)
+        """Switch camera tracking mode."""
+        if mode == "face":
+            self.eyes.face_focus()
+            return f"Camera mode: face tracking. Current pos=({self.pan.current_pos:.2f}, {self.tilt.current_pos:.2f})"
+        elif mode == "object":
+            if not target:
+                return "Error: 'target' required for object mode (e.g. cat, dog, person)"
+            self.eyes.object_focus(target)
+            return f"Camera mode: tracking '{target}'. Current pos=({self.pan.current_pos:.2f}, {self.tilt.current_pos:.2f})"
+        elif mode == "search":
+            search_target = target or "face"
+            self.eyes.search(search_target)
+            return f"Camera mode: searching for '{search_target}'. Current pos=({self.pan.current_pos:.2f}, {self.tilt.current_pos:.2f})"
+        elif mode == "idle":
+            self.eyes.idle()
+            return f"Camera mode: idle (auto-detect). Current pos=({self.pan.current_pos:.2f}, {self.tilt.current_pos:.2f})"
+        else:
+            return f"Unknown mode: {mode}"
+
+    def get_camera_status(self):
+        """Return current camera mode and servo positions."""
+        return {
+            "mode": self.eyes.mode,
+            "pan": round(self.pan.current_pos, 2),
+            "tilt": round(self.tilt.current_pos, 2),
+            "target_class": self.eyes.target_class,
+            "search_target": self.eyes.search_target,
+        }
+
 
 # ─────────────────────────────────────────────────────────
 #  Tool Definition — zon schema + JSON Schema + handler
@@ -115,6 +150,7 @@ DIRECTIONS_EYE = ["N", "NE", "E", "SE", "S", "SW", "W", "NW", "center"]
 EYE_ACTIONS = ["blink", "laugh", "confuse", "wink_left", "wink_right"]
 NECK_DIRS = ["up", "down", "left", "right", "center"]
 GESTURES = ["nod", "shake"]
+CAMERA_MODES = ["face", "object", "search", "idle"]
 
 TOOLS: List[ToolDef] = [
     # ToolDef(
@@ -208,6 +244,40 @@ TOOLS: List[ToolDef] = [
         },
         required=["gesture"],
     ),
+    ToolDef(
+        name="set_camera_mode",
+        description=(
+            "Control the robot's camera tracking behaviour. "
+            "Modes: 'face' = track nearest face, 'object' = track a specific object (requires target), "
+            "'search' = actively scan the room looking for a target, 'idle' = passive auto-detect and follow."
+        ),
+        validator=zon.record({
+            "mode": zon.enum(CAMERA_MODES),
+            "target": zon.string().optional(),
+        }),
+        properties={
+            "mode": {
+                "type": "string",
+                "description": "Camera tracking mode.",
+                "enum": CAMERA_MODES,
+            },
+            "target": {
+                "type": "string",
+                "description": (
+                    "Target to track or search for. Required for 'object' mode, optional for 'search' "
+                    "(defaults to 'face'). Examples: 'cat', 'dog', 'person', 'face'."
+                ),
+            },
+        },
+        required=["mode"],
+    ),
+    ToolDef(
+        name="get_camera_status",
+        description="Get the current camera tracking mode, servo positions, and what is being tracked.",
+        validator=zon.record({}),
+        properties={},
+        required=[],
+    ),
     # ToolDef(
     #     name="debug_log",
     #     description="Print a debug message to the robot's console (not spoken to user).",
@@ -292,6 +362,17 @@ def register_tools(llm, hw: RobotHardware):
             result = f"Unknown gesture: {gesture}"
         await params.result_callback({"status": "ok", "result": result})
 
+    async def set_camera_mode(params: FunctionCallParams):
+        args = _TOOLS_BY_NAME["set_camera_mode"].validate(params.arguments)
+        mode = args.get("mode", "idle")
+        target = args.get("target")
+        result = hw.set_camera_mode(mode, target=target)
+        await params.result_callback({"status": "ok", "result": result})
+
+    async def get_camera_status(params: FunctionCallParams):
+        status = hw.get_camera_status()
+        await params.result_callback({"status": "ok", **status})
+
     async def debug_log(params: FunctionCallParams):
         args = _TOOLS_BY_NAME["debug_log"].validate(params.arguments)
         msg = args.get("message", "")
@@ -305,7 +386,9 @@ def register_tools(llm, hw: RobotHardware):
         "move_neck": move_neck,
         "set_neck_position": set_neck_position,
         "neck_gesture": neck_gesture,
-        # "debug_log": debug_log,
+        "set_camera_mode": set_camera_mode,
+        "get_camera_status": get_camera_status,
+        "debug_log": debug_log,
     }
 
     for name, func in handlers.items():

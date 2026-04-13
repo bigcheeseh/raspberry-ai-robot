@@ -1,5 +1,5 @@
 from joint.joint import Joint
-from face.face import Face
+
 from pathlib import Path
 
 # Инициализация (Пин 32 на гребенке = GPIO 12)
@@ -10,15 +10,15 @@ rotate = Joint(pin=13, step=0.1)
 print("--- Управление камерой (Headless режим) ---")
 print("Введите 'w' (down), 's' (up),  'q' (quit), 'c' (center) and press Enter")
 
-oled = Face()
+# oled = Face()
 
 BASE_DIR = Path(__file__).resolve().parent
 idle_path = BASE_DIR / "face" / "animation_frames" / "idle"
 speaking_path = BASE_DIR / "face" / "animation_frames" / "speaking"
 
-oled.load_animation("idle", str(idle_path))
-oled.load_animation("speaking", str(speaking_path))
-oled.set_animation("idle")
+# oled.load_animation("idle", str(idle_path))
+# oled.load_animation("speaking", str(speaking_path))
+# oled.set_animation("idle")
 
 try:
     while True:
@@ -38,10 +38,10 @@ try:
         elif key == "c":
             tilt.set_position(0.0)
             rotate.set_position(0.0)
-        elif key == "idle":
-            oled.set_animation("idle")
-        elif key == "speak":
-            oled.set_animation("speaking")
+        # elif key == "idle":
+        #     oled.set_animation("idle")
+        # elif key == "speak":
+        #     oled.set_animation("speaking")
         elif key == "q":
             break
 finally:

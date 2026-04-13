@@ -1,5 +1,5 @@
 """
-Procedural animated robot eyes on SSD1351 128x128 RGB OLED.
+Procedural animated robot eyes on SSD1327 128x128 Monochrome/Grayscale OLED.
 Ported from FluxGarage/mchobby RoboEyes (MicroPython) to CPython + Pillow + luma.oled.
 
 Usage:
@@ -16,7 +16,7 @@ import threading
 from random import randint
 from PIL import Image, ImageDraw
 from luma.core.interface.serial import spi
-from luma.oled.device import ssd1351
+from luma.oled.device import ssd1327
 
 # --- Mood constants ---
 MOODS = {
@@ -30,13 +30,13 @@ DIRS = {
     "S": 5, "SW": 6, "W": 7, "NW": 8, "center": 0,
 }
 
-# --- Colors (RGB for OLED) ---
+# --- Colors (RGB tuples — SSD1327 converts to 4-bit greyscale internally) ---
 BG = (0, 0, 0)           # black background
-FG = (0, 255, 255)       # cyan eyes — looks great on OLED
+FG = (255, 255, 255)     # white eyes
 
 
 class Face:
-    """Animated robot eyes on SSD1351 OLED. Runs draw loop in background thread."""
+    """Animated robot eyes on SSD1327 OLED. Runs draw loop in background thread."""
 
     def __init__(self, width=128, height=128, fps=25,
                  port=0, device_id=0, bus_speed=8000000, dc=25, rst=27):
@@ -44,7 +44,7 @@ class Face:
         try:
             serial = spi(port=port, device=device_id, bus_speed_hz=bus_speed,
                          gpio_DC=dc, gpio_RST=rst)
-            self.device = ssd1351(serial, width=width, height=height)
+            self.device = ssd1327(serial, width=width, height=height)
             self.active = True
         except Exception as e:
             print(f"[FACE] OLED init failed: {e}")
