@@ -4,11 +4,11 @@ Wraps pw-cat mic (Ears), pw-cat speaker (Mouth), and PiCamera (Eyes).
 """
 
 import asyncio
-import struct
-import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
+
+import numpy as np
 
 from loguru import logger
 
@@ -50,6 +50,9 @@ class RobotInputTransport(BaseInputTransport):
         self._ears = ears
         self._eyes = eyes
         self._running = False
+        # Separate executors so camera work never blocks mic reads
+        self._mic_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mic")
+        self._cam_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cam")
 
     async def start(self, frame: StartFrame):
         await super().start(frame)
@@ -63,6 +66,8 @@ class RobotInputTransport(BaseInputTransport):
 
     async def cleanup(self):
         self._running = False
+        self._mic_executor.shutdown(wait=False)
+        self._cam_executor.shutdown(wait=False)
         await super().cleanup()
 
     async def _mic_loop(self):
@@ -79,7 +84,7 @@ class RobotInputTransport(BaseInputTransport):
         logger.info("mic: loop started")
         while self._running:
             try:
-                chunk = await loop.run_in_executor(None, self._ears.read_chunk)
+                chunk = await loop.run_in_executor(self._mic_executor, self._ears.read_chunk)
                 if chunk:
                     count += 1
                     none_count = 0
@@ -121,7 +126,7 @@ class RobotInputTransport(BaseInputTransport):
         count = 0
         while self._running:
             try:
-                raw, size = await loop.run_in_executor(None, self._eyes.get_frame_raw)
+                raw, size = await loop.run_in_executor(self._cam_executor, self._eyes.get_frame_raw)
                 if raw and size:
                     count += 1
                     frame = InputImageRawFrame(image=raw, size=size, format="RGB")
@@ -175,10 +180,9 @@ class RobotOutputTransport(BaseOutputTransport):
 
         # Face mood: only switch on state transitions (not every frame)
         if self._face:
-            n = len(frame.audio) // 2
-            if n > 0:
-                samples = struct.unpack(f"<{n}h", frame.audio)
-                rms = math.sqrt(sum(s * s for s in samples) / n)
+            if len(frame.audio) >= 2:
+                samples = np.frombuffer(frame.audio, dtype=np.int16)
+                rms = float(np.sqrt(np.mean(samples.astype(np.float32) ** 2)))
                 if rms > 500:
                     self._silence_since = 0.0
                     if not self._is_speaking:

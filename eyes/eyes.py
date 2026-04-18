@@ -330,7 +330,6 @@ class Eyes:
             return
 
         err_x = (cx - self.CENTER_X) / self.FRAME_W
-        print("err_x", err_x)
         if abs(err_x) > self.DEADZONE:
             if err_x < 0:
                 self.pan_servo.increment()   # target left → pan left
