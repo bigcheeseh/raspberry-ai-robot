@@ -15,8 +15,8 @@ from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
-from pipecat.services.google.gemini_live import GeminiLiveLLMService
 from pipecat.services.google.gemini_live.llm import (
+    GeminiLiveLLMService,
     GeminiVADParams,
     GeminiMediaResolution,
     StartSensitivity,
