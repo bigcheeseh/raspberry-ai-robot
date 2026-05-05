@@ -301,6 +301,120 @@ def get_tools_schema() -> ToolsSchema:
     return ToolsSchema(standard_tools=[t.to_function_schema() for t in TOOLS])
 
 
+def get_openai_tools_schema() -> List[Dict[str, Any]]:
+    """Return tools in OpenAI function-calling format (for local LLM / vLLM)."""
+    result = []
+    for t in TOOLS:
+        result.append({
+            "type": "function",
+            "function": {
+                "name": t.name,
+                "description": t.description,
+                "parameters": {
+                    "type": "object",
+                    "properties": t.properties,
+                    "required": t.required,
+                },
+            },
+        })
+    return result
+
+
+# ─────────────────────────────────────────────────────────
+#  Direct tool execution (no pipecat, for manual / local LLM)
+# ─────────────────────────────────────────────────────────
+
+def execute_tool(hw: RobotHardware, name: str, args: dict) -> dict:
+    """Execute a tool directly on hardware. Returns result dict."""
+    if name not in _TOOLS_BY_NAME:
+        return {"error": f"Unknown tool: {name}"}
+
+    tool_def = _TOOLS_BY_NAME[name]
+    args = tool_def.validate(args)
+
+    if name == "set_mood":
+        mood = args.get("mood", "default")
+        hw.face.set_mood(mood)
+        return {"status": "ok", "mood": mood}
+
+    elif name == "look_at":
+        direction = args.get("direction", "center")
+        hw.face.set_position(direction)
+        return {"status": "ok", "direction": direction}
+
+    elif name == "eye_action":
+        action = args.get("action", "blink")
+        action_map = {
+            "blink": lambda: hw.face.blink(),
+            "laugh": lambda: hw.face.laugh(),
+            "confuse": lambda: hw.face.confuse(),
+            "wink_left": lambda: hw.face.blink(left=True, right=False),
+            "wink_right": lambda: hw.face.blink(left=False, right=True),
+        }
+        if action in action_map:
+            action_map[action]()
+        return {"status": "ok", "action": action}
+
+    elif name == "move_neck":
+        direction = args.get("direction", "center")
+        steps = int(args.get("steps", 1))
+        result = hw.move_neck(direction, steps=max(1, min(10, steps)))
+        return {"status": "ok", "result": result}
+
+    elif name == "set_neck_position":
+        pan = args.get("pan")
+        tilt = args.get("tilt")
+        pan_f = float(pan) if pan is not None else None
+        tilt_f = float(tilt) if tilt is not None else None
+        result = hw.set_neck_position(pan=pan_f, tilt=tilt_f)
+        return {"status": "ok", "result": result}
+
+    elif name == "neck_gesture":
+        gesture = args.get("gesture", "nod")
+        if gesture == "nod":
+            result = hw.nod()
+        elif gesture == "shake":
+            result = hw.shake()
+        else:
+            result = f"Unknown gesture: {gesture}"
+        return {"status": "ok", "result": result}
+
+    elif name == "set_camera_mode":
+        mode = args.get("mode", "idle")
+        target = args.get("target")
+        result = hw.set_camera_mode(mode, target=target)
+        return {"status": "ok", "result": result}
+
+    elif name == "get_camera_status":
+        status = hw.get_camera_status()
+        return {"status": "ok", **status}
+
+    elif name == "debug_log":
+        msg = args.get("message", "")
+        print(f"[DEBUG {datetime.now().strftime('%H:%M:%S')}] {msg}")
+        return {"status": "logged"}
+
+    return {"error": f"No handler for: {name}"}
+
+
+def stop_robot(hw: RobotHardware):
+    """Emergency stop — center servos, reset face, idle camera."""
+    try:
+        hw.set_neck_position(pan=0.0, tilt=0.0)
+    except Exception:
+        pass
+    try:
+        hw.face.set_mood("default")
+        hw.face.set_position("center")
+    except Exception:
+        pass
+    try:
+        hw.set_camera_mode("idle")
+    except Exception:
+        pass
+    print("🛑 Robot stopped — servos centered, face reset, camera idle.")
+
+
 # ─────────────────────────────────────────────────────────
 #  Tool Handlers — called by Gemini via pipecat
 # ─────────────────────────────────────────────────────────

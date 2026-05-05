@@ -73,3 +73,4 @@ videodev2==0.0.4
 luma.oled
 google-genai
 python-dotenv
+openai
