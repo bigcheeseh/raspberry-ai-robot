@@ -34,12 +34,12 @@ def _find_node(keyword, section="Sources"):
 
 
 class Ears:
-    SAMPLE_RATE = 24000
     CHANNELS = 1
     CHUNK_SIZE = 4096  # ~85ms at 24kHz s16 mono
     MIC_VOLUME = "0.4"  # Low volume = better SNR on this USB sound card
 
-    def __init__(self):
+    def __init__(self, sample_rate: int = 24000):
+        self.SAMPLE_RATE = sample_rate
         self._process = None
         self._active = False
 
@@ -56,7 +56,7 @@ class Ears:
         self._process = subprocess.Popen(
             ["pw-cat", "--record", "--raw",
              "--target", self._node,
-             "--format", "s16", "--rate", "24000", "--channels", "1", "-"],
+             "--format", "s16", "--rate", str(self.SAMPLE_RATE), "--channels", "1", "-"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         self._active = True

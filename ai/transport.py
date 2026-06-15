@@ -213,7 +213,7 @@ class RobotTransport(BaseTransport):
         self._face = params.face
 
         # Hardware
-        self._ears = Ears()
+        self._ears = Ears(sample_rate=params.audio_in_sample_rate or 24000)
         self._eyes = Eyes()
         self._mouth = Mouth()
 

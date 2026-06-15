@@ -104,7 +104,8 @@ class LocalMultimodalLLM(FrameProcessor):
         system_instruction: str = "",
         tools: list | None = None,
         hw: RobotHardware | None = None,
-        sample_rate: int = 24000,
+        input_sample_rate: int = 16000,
+        output_sample_rate: int = 24000,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -113,7 +114,8 @@ class LocalMultimodalLLM(FrameProcessor):
         self._api_key = api_key
         self._tools = tools or []
         self._hw = hw
-        self._sample_rate = sample_rate
+        self._input_sample_rate = input_sample_rate    # mic rate (for WAV encoding)
+        self._output_sample_rate = output_sample_rate  # speaker rate (for playback)
 
         # Audio accumulation
         self._audio_buffer = bytearray()
@@ -132,6 +134,11 @@ class LocalMultimodalLLM(FrameProcessor):
         self._client: httpx.AsyncClient | None = None
         self._processing = False
 
+        # Debug counters
+        self._audio_frame_count = 0
+        self._image_frame_count = 0
+        self._other_frame_count = 0
+
     # ── lifecycle ──
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
@@ -140,13 +147,18 @@ class LocalMultimodalLLM(FrameProcessor):
         if isinstance(frame, UserStartedSpeakingFrame):
             self._audio_buffer = bytearray()
             self._is_speaking = True
-            logger.debug("🎤 Speech started — recording")
+            logger.info("🎤 VAD: Speech STARTED — recording")
 
         elif isinstance(frame, InputAudioRawFrame):
+            self._audio_frame_count += 1
+            if self._audio_frame_count % 100 == 1:
+                logger.debug(f"🔊 Audio frame #{self._audio_frame_count} "
+                             f"({len(frame.audio)}B, {frame.sample_rate}Hz, speaking={self._is_speaking})")
             if self._is_speaking:
                 self._audio_buffer.extend(frame.audio)
 
         elif isinstance(frame, InputImageRawFrame):
+            self._image_frame_count += 1
             # Keep latest camera frame for next turn
             self._latest_image_bytes = frame.image
             self._latest_image_size = frame.size
@@ -154,12 +166,15 @@ class LocalMultimodalLLM(FrameProcessor):
         elif isinstance(frame, UserStoppedSpeakingFrame):
             self._is_speaking = False
             if len(self._audio_buffer) > 512:  # ignore tiny clicks
-                logger.info(f"🎤 Speech ended — {len(self._audio_buffer)} bytes captured")
+                logger.info(f"🎤 VAD: Speech ENDED — {len(self._audio_buffer)} bytes captured, sending to LLM...")
                 asyncio.create_task(self._process_turn())
             else:
-                logger.debug("🎤 Speech too short, ignored")
+                logger.info(f"🎤 VAD: Speech ended but too short ({len(self._audio_buffer)} bytes), ignored")
 
         else:
+            self._other_frame_count += 1
+            if self._other_frame_count <= 5:
+                logger.debug(f"📦 Passthrough frame: {type(frame).__name__}")
             # Pass through system frames (Start, End, Cancel, etc.)
             await self.push_frame(frame, direction)
 
@@ -182,7 +197,7 @@ class LocalMultimodalLLM(FrameProcessor):
         with wave.open(buf, "wb") as wf:
             wf.setnchannels(1)
             wf.setsampwidth(2)  # 16-bit
-            wf.setframerate(self._sample_rate)
+            wf.setframerate(self._input_sample_rate)
             wf.writeframes(pcm_data)
         return base64.b64encode(buf.getvalue()).decode("ascii")
 
@@ -292,7 +307,7 @@ class LocalMultimodalLLM(FrameProcessor):
                             pcm = base64.b64decode(audio_data["data"])
                             await self.push_frame(OutputAudioRawFrame(
                                 audio=pcm,
-                                sample_rate=self._sample_rate,
+                                sample_rate=self._output_sample_rate,
                                 num_channels=1,
                             ))
                         except Exception as e:
@@ -376,21 +391,36 @@ class LocalMultimodalLLM(FrameProcessor):
 async def main():
     """Run the local LLM pipeline."""
 
-    local_ip = os.getenv("LOCAL_LLM_IP", "192.168.1.138")
+    local_ip = os.getenv("LOCAL_LLM_IP", "192.168.1.151")
     local_port = os.getenv("LOCAL_LLM_PORT", "8000")
     local_model = os.getenv("LOCAL_LLM_MODEL", "google/gemma-4-9b-it")
     base_url = f"http://{local_ip}:{local_port}"
 
     logger.info(f"Local LLM: {base_url}/v1/chat/completions  model={local_model}")
 
+    # --- Pre-flight: check server reachable ---
+    try:
+        check = httpx.get(f"{base_url}/v1/models", timeout=5)
+        if check.status_code == 200:
+            models = check.json().get("data", [])
+            model_ids = [m.get("id", "?") for m in models]
+            logger.info(f"✅ LLM server reachable. Models: {model_ids}")
+        else:
+            logger.warning(f"⚠️ LLM server returned {check.status_code}: {check.text[:200]}")
+    except Exception as e:
+        logger.error(f"❌ Cannot reach LLM server at {base_url}: {e}")
+        logger.error("   Make sure vLLM/LM Studio is running and firewall allows port access")
+        return
+
     # --- Hardware ---
     face = Face()
 
     # --- Transport: mic + speaker + camera ---
+    # Silero VAD requires 16kHz input, so mic runs at 16kHz
     transport = RobotTransport(
         RobotTransportParams(
             audio_in_enabled=True,
-            audio_in_sample_rate=24000,
+            audio_in_sample_rate=16000,
             audio_in_channels=1,
             audio_out_enabled=True,
             audio_out_sample_rate=24000,
@@ -401,7 +431,7 @@ async def main():
     )
 
     # --- VAD (Silero) — detects speech start / end ---
-    vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(sample_rate=24000))
+    vad = VADProcessor(vad_analyzer=SileroVADAnalyzer(sample_rate=16000))
 
     # --- Custom multimodal LLM processor ---
     hw = RobotHardware(face=face, eyes=transport._eyes)
@@ -412,7 +442,8 @@ async def main():
         system_instruction=SYSTEM_INSTRUCTION,
         tools=get_openai_tools_schema(),
         hw=hw,
-        sample_rate=24000,
+        input_sample_rate=16000,
+        output_sample_rate=24000,
     )
 
     # --- Pipeline ---

@@ -78,7 +78,7 @@ def run_gemini():
 def run_local_llm():
     """Launch local LLM pipeline (VAD → base64 audio → REST API → streaming audio)."""
     print("\n🚀 Starting Local LLM mode (native audio via REST API)...")
-    print(f"   LLM: {os.getenv('LOCAL_LLM_IP', '192.168.1.138')}:{os.getenv('LOCAL_LLM_PORT', '8000')}")
+    print(f"   LLM: {os.getenv('LOCAL_LLM_IP', '192.168.1.151')}:{os.getenv('LOCAL_LLM_PORT', '8000')}")
     print(f"   Model: {os.getenv('LOCAL_LLM_MODEL', 'google/gemma-4-9b-it')}")
     from ai.local_llm import main as local_llm_main
     asyncio.run(local_llm_main())
@@ -114,7 +114,7 @@ MENU = """
 ╚══════════════════════════════════════╝\033[0m"""
 
 LOCAL_LLM_INFO = (
-    f"     LLM: {os.getenv('LOCAL_LLM_IP', '192.168.1.138')}:"
+    f"     LLM: {os.getenv('LOCAL_LLM_IP', '192.168.1.151')}:"
     f"{os.getenv('LOCAL_LLM_PORT', '8000')}  "
     f"model={os.getenv('LOCAL_LLM_MODEL', 'google/gemma-4-9b-it')}"
 )
