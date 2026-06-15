@@ -1,5 +1,44 @@
-__pycache__
-venv
+# ===== Secrets / Environment =====
+.env
+.env.*
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# ===== Virtual environments =====
+venv/
+env/
+.venv/
+
+# ===== Distribution / Build =====
+build/
+dist/
+*.egg-info/
+*.egg
+
+# ===== Model weights (large binaries) =====
+*.pt
+*.onnx
+*.engine
+
+# ===== Serialized data =====
+*.pickle
+*.pkl
+
+# ===== IDE / Editor =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+
+# ===== Project-specific =====
 .lgd-nfy0
-display/animation_frames
 .aider*
